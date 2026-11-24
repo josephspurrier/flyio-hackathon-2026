@@ -39,9 +39,16 @@ SDK models projects, tickets or decisions, so that is our own state.
   `josephspurrier/flyio-hackathon-worker-repo`, with a fine-grained
   personal access token limited to it (Contents and Pull requests read and
   write). Workers may push to `main` or open a pull request per ticket.
-- **The hub is the bus.** Workers pull: a long poll for their next ticket,
-  and posts for progress, questions and completion, each with its own
-  worker token. The hub never calls into a worker.
+- **The hub is the bus, and it drives the workers** through the Sprites
+  API (exec, fs, services) with its own Sprites token. A ticket is one
+  `POST /v1/sprites/<worker>/exec` of the worker program, which streams
+  JSON lines (progress, tool calls, a question, done) on stdout; the hub
+  reads them live and stores them. A worker that needs a decision writes
+  its state to its own disk and exits `blocked`; the answer starts a new
+  exec that resumes from that state. Continuous mode is the hub starting
+  the next exec when one ends. Workers never call the hub, hold no hub
+  credential, and sleep when idle. (Chosen over workers polling the hub:
+  see the spike below.)
 
 ## Exceptions to [0001](0001-sprites-connector-gateway.md)
 
@@ -79,4 +86,19 @@ SDK models projects, tickets or decisions, so that is our own state.
   8 CPUs, 16 GB, 99 GB disk, and `claude`, `go`, `git`, `python3`, `node`
   already installed. The token sees the whole org (it listed `hackathon`),
   so the `worker-` name check in our code is the only fence.
-- How a worker reaches the hub's URL while the URL is private.
+- ~~How a worker reaches the hub~~ Spiked 2026-11-24 from a fresh
+  `worker-test`: the hub's private URL answers 302 to the Sprites sign-in
+  page, and there is no private network between Sprites (`hackathon` and
+  `hackathon.internal` do not resolve). A Sprites token as `Bearer` does
+  get through to the app, but that token is org-wide (it can delete
+  `hackathon`), so it never goes on a worker. Exec, by contrast, streams
+  output live (three 1 s ticks arrived over 3.06 s) and the API also has
+  `fs/read`, `fs/write`, services and a per-Sprite network policy, so the
+  hub drives the workers instead. A public hub URL would also work (the
+  app has its own logins) but the URL stays private for now.
+- If the hub restarts mid-ticket: whether the exec keeps running and can be
+  found again (`GET /v1/sprites/<worker>/exec` lists sessions). The worker
+  also writes its events to a file on its disk, so the hub can catch up
+  with `fs/read` either way.
+- The network policy: limiting each worker's outbound traffic to GitHub
+  and the gateway.
