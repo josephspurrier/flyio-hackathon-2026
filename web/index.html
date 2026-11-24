@@ -95,6 +95,11 @@
             <div id="settings-menu" class="popover" hidden>
               <label class="switch"><input type="checkbox" id="interrupt"><span class="track"></span>
                 <span><strong>Let me talk over it</strong><small>Interrupt a reply by speaking. Use headphones, or it hears itself.</small></span></label>
+              <div class="slider">
+                <label for="speed"><strong>Voice speed</strong><output id="speed-out"></output></label>
+                <input type="range" id="speed" min="0.7" max="1.5" step="0.05">
+                <small>Applies from the next reply.</small>
+              </div>
               <label class="switch"><input type="checkbox" id="show-timings"><span class="track"></span>
                 <span><strong>Show timings</strong><small>Latency of each reply, under it.</small></span></label>
             </div>

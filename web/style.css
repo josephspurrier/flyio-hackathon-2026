@@ -184,6 +184,14 @@ body:not(.timings-on) .timings { display: none; }
 .switch strong { display: block; font-size: 14px; font-weight: 550; }
 .switch small { display: block; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
 
+.slider { padding: 10px; border-radius: 10px; }
+.slider:hover { background: var(--hover); }
+.slider label { display: flex; justify-content: space-between; font-size: 14px; }
+.slider strong { font-weight: 550; }
+.slider output { color: var(--muted); font-variant-numeric: tabular-nums; }
+.slider input { width: 100%; margin: 8px 0 4px; accent-color: var(--accent); }
+.slider small { display: block; font-size: 12.5px; color: var(--muted); }
+
 .scrim { display: none; }
 
 /* Phones: the sidebar becomes a drawer behind the menu button. */

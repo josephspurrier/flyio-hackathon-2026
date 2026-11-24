@@ -85,6 +85,7 @@ func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, tz
 		Messages:     history,
 	})
 	var full strings.Builder
+	prev := "" // the type of the last block started
 	put := func(p piece) bool {
 		select {
 		case out <- p:
@@ -97,14 +98,20 @@ func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, tz
 	for stream.Next() {
 		switch ev := stream.Current().AsAny().(type) {
 		case anthropic.ContentBlockStartEvent:
-			// Any new block after some text (the search starting, or the
-			// answer after it) ends the text so far with a newline. Without
-			// it "Let me check." has nothing after its period until the
-			// search is over, so the sentence cutter holds it back and the
-			// wait is silent; and the answer would run on ("check.It's").
-			if full.Len() > 0 && !strings.HasSuffix(full.String(), "\n") && !emit("\n") {
+			// The search starting, and the answer after it, end the text so
+			// far with a newline. Without it "Let me check." has nothing
+			// after its period until the search is over, so the sentence
+			// cutter holds it back and the wait is silent; and the answer
+			// would run on ("check.It's"). Text after text gets nothing:
+			// an answer with citations arrives as many text blocks, split
+			// wherever a cited passage starts or ends, often mid-sentence
+			// (a newline there put ", with temperatures" on its own line).
+			typ := string(ev.ContentBlock.Type)
+			if (typ != "text" || prev != "text") && full.Len() > 0 &&
+				!strings.HasSuffix(full.String(), "\n") && !emit("\n") {
 				return full.String(), ctx.Err()
 			}
+			prev = typ
 			if ev.ContentBlock.Type == "server_tool_use" && !put(piece{Searching: true}) {
 				return full.String(), ctx.Err()
 			}

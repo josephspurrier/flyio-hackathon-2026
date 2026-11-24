@@ -23,9 +23,11 @@ them.
 Type a message, or tap Voice, allow the microphone, and talk: a pause ends
 your turn. The reply streams in as text and is spoken sentence by sentence.
 Beside Voice: mute your microphone, and mute the agent (replies are then text
-only, and no speech is made for them). Settings holds "Let me talk over it",
-which lets you interrupt by speaking (use headphones, or it hears itself),
-and per-reply timings.
+only, and no speech is made for them). The send button turns into
+a stop button while a reply is streaming or still being spoken (Esc does the
+same). Settings holds "Let me talk over it", which lets you interrupt by
+speaking (use headphones, or it hears itself), the voice speed (0.7 to 1.5,
+kept per browser; `TTS_SPEED` is the default), and per-reply timings.
 
 Conversations are listed in the sidebar (a menu on phones), titled by their
 first message, and kept per user as JSON files under

@@ -16,6 +16,7 @@ const el = {
   voice: $("voice"), muteMic: $("mute-mic"), muteAgent: $("mute-agent"),
   settings: $("settings"), settingsMenu: $("settings-menu"),
   interrupt: $("interrupt"), showTimings: $("show-timings"),
+  speed: $("speed"), speedOut: $("speed-out"),
 };
 
 // ---- state ----
@@ -134,8 +135,10 @@ function play(b64) {
     src.onended = () => {
       sources = sources.filter((s) => s !== src);
       if (!speaking()) idleStatus();
+      updateSend();
     };
     setStatus("speaking", "Speaking");
+    updateSend();
   }).catch((e) => console.warn("decode", e));
 }
 
@@ -304,6 +307,8 @@ async function sendTurn(body, contentType, typed) {
   let firstAudioAt = 0;
 
   const q = new URLSearchParams({ c: convId, speak: agentMuted ? "0" : "1" });
+  // Only a speed picked in Settings is sent; otherwise the server's default.
+  if (localStorage.getItem("speed")) q.set("speed", localStorage.getItem("speed"));
   try {
     const res = await api("/api/turn?" + q, {
       method: "POST",
@@ -413,10 +418,12 @@ function autosize() {
 }
 
 function updateSend() {
-  const busy = !!inflight;
+  // Stop while a reply is streaming or still being spoken: the text can be
+  // done well before the voice is.
+  const busy = !!inflight || sources.length > 0;
   setIcon(el.send, busy ? "stop" : "send");
   el.send.setAttribute("aria-label", busy ? "Stop" : "Send");
-  el.send.title = busy ? "Stop the reply" : "Send";
+  el.send.title = busy ? "Stop the reply (Esc)" : "Send";
   el.send.disabled = !busy && !el.input.value.trim();
 }
 
@@ -430,7 +437,7 @@ function submitText() {
 
 el.composer.addEventListener("submit", (e) => {
   e.preventDefault();
-  if (inflight) { stopReply(); idleStatus(); return; }
+  if (inflight || sources.length) { stopReply(); idleStatus(); return; }
   submitText();
 });
 el.input.addEventListener("input", () => { autosize(); updateSend(); });
@@ -559,7 +566,11 @@ function toggleSettings(open) {
 el.settings.addEventListener("click", (e) => { e.stopPropagation(); toggleSettings(); });
 el.settingsMenu.addEventListener("click", (e) => e.stopPropagation());
 document.addEventListener("click", () => toggleSettings(false));
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") { toggleSettings(false); closeDrawer(); } });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  toggleSettings(false); closeDrawer();
+  if (inflight || sources.length) { stopReply(); idleStatus(); }
+});
 
 function bindSwitch(box, key, apply) {
   box.checked = localStorage.getItem(key) === "1";
@@ -568,6 +579,17 @@ function bindSwitch(box, key, apply) {
 }
 bindSwitch(el.interrupt, "interrupt");
 bindSwitch(el.showTimings, "showTimings", (on) => document.body.classList.toggle("timings-on", on));
+
+// Voice speed: the slider starts at what was picked here, or at the
+// server's default once /api/me says what that is.
+function showSpeed() { el.speedOut.textContent = Number(el.speed.value).toFixed(2) + "×"; }
+function initSpeed(serverDefault) {
+  el.speed.value = localStorage.getItem("speed") || serverDefault || "1";
+  showSpeed();
+}
+el.speed.addEventListener("input", showSpeed);
+el.speed.addEventListener("change", () => localStorage.setItem("speed", el.speed.value));
+initSpeed();
 
 function closeDrawer() {
   document.body.classList.remove("drawer-open");
@@ -591,6 +613,7 @@ el.newChat.addEventListener("click", newConversation);
     const me = await (await api("/api/me")).json();
     el.who.textContent = me.name;
     el.avatar.textContent = (me.name || "?").slice(0, 1);
+    initSpeed(me.speed);
   } catch (_) {}
   const m = location.hash.match(/^#\/c\/([0-9a-f]{16})$/);
   await loadList();

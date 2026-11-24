@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -120,7 +121,17 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func (a *app) me(w http.ResponseWriter, r *http.Request, user string) {
-	writeJSON(w, map[string]any{"name": user, "fake": a.cfg.Fake})
+	writeJSON(w, map[string]any{"name": user, "fake": a.cfg.Fake, "speed": a.cfg.TTSSpeed})
+}
+
+// ttsSpeed checks a speaking rate chosen in the page. Deepgram takes 0.7 to
+// 1.5; anything else (or nothing) means the server's TTS_SPEED.
+func ttsSpeed(s string) string {
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || !(f >= 0.7 && f <= 1.5) { // also rejects NaN
+		return ""
+	}
+	return strconv.FormatFloat(f, 'f', -1, 64)
 }
 
 func (a *app) listConversations(w http.ResponseWriter, r *http.Request, user string) {
@@ -177,6 +188,7 @@ const maxTyped = 8000
 func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 	start := time.Now()
 	speak := r.URL.Query().Get("speak") != "0"
+	speed := ttsSpeed(r.URL.Query().Get("speed"))
 	conv, err := a.store.get(user, r.URL.Query().Get("c"))
 	newConv := false
 	if errors.Is(err, errNotFound) && r.URL.Query().Get("c") == "" {
@@ -264,7 +276,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 		say := func(s string) {
 			res := make(chan synthResult, 1)
 			go func() {
-				b, mime, err := a.tts.Synthesize(ctx, s)
+				b, mime, err := a.tts.Synthesize(ctx, s, speed)
 				res <- synthResult{b, mime, err}
 			}()
 			queue <- queued{s, res}
