@@ -12,3 +12,16 @@ func TestTTSSpeed(t *testing.T) {
 		}
 	}
 }
+
+func TestTTSVoice(t *testing.T) {
+	if ttsVoice("aura-2-zeus-en") != "aura-2-zeus-en" || ttsVoice("") != "" || ttsVoice("aura-2-zeus-en&x=1") != "" {
+		t.Error("ttsVoice must pass listed voices only")
+	}
+	seen := map[string]bool{}
+	for _, v := range voices {
+		if seen[v.ID] {
+			t.Errorf("duplicate voice %s", v.ID)
+		}
+		seen[v.ID] = true
+	}
+}

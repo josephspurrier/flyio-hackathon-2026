@@ -33,6 +33,7 @@
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
     <symbol id="i-logout" viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z"/></symbol>
   </defs>
 </svg>
@@ -78,7 +79,7 @@
 
   <footer class="composer-wrap">
     <form id="composer" class="composer">
-      <textarea id="input" rows="1" placeholder="Message Sprite Agent" aria-label="Message" autocomplete="off"></textarea>
+      <textarea id="input" rows="1" placeholder="How can I help?" aria-label="Message" autocomplete="off"></textarea>
       <div class="composer-bar">
         <div class="left">
           <button type="button" id="voice" class="pill" aria-pressed="false" title="Talk instead of typing">
@@ -95,10 +96,15 @@
             <div id="settings-menu" class="popover" hidden>
               <label class="switch"><input type="checkbox" id="interrupt"><span class="track"></span>
                 <span><strong>Let me talk over it</strong><small>Interrupt a reply by speaking. Use headphones, or it hears itself.</small></span></label>
+              <div class="field">
+                <label for="voice-pick"><strong>Voice</strong></label>
+                <select id="voice-pick"></select>
+                <small>Plays a sample when changed.</small>
+              </div>
               <div class="slider">
                 <label for="speed"><strong>Voice speed</strong><output id="speed-out"></output></label>
                 <input type="range" id="speed" min="0.7" max="1.5" step="0.05">
-                <small>Applies from the next reply.</small>
+                <small>Plays a sample when changed.</small>
               </div>
               <label class="switch"><input type="checkbox" id="show-timings"><span class="track"></span>
                 <span><strong>Show timings</strong><small>Latency of each reply, under it.</small></span></label>

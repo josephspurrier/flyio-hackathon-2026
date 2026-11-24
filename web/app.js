@@ -16,7 +16,7 @@ const el = {
   voice: $("voice"), muteMic: $("mute-mic"), muteAgent: $("mute-agent"),
   settings: $("settings"), settingsMenu: $("settings-menu"),
   interrupt: $("interrupt"), showTimings: $("show-timings"),
-  speed: $("speed"), speedOut: $("speed-out"),
+  speed: $("speed"), speedOut: $("speed-out"), voicePick: $("voice-pick"),
 };
 
 // ---- state ----
@@ -99,6 +99,7 @@ function speaking() {
 // silence stops what is playing and drops what is queued, without stopping
 // the reply's text.
 function silence() {
+  endReading();
   turnAudio++;
   for (const s of sources) { try { s.stop(); } catch (_) {} }
   sources = [];
@@ -116,8 +117,10 @@ function stopReply() {
   updateSend();
 }
 
-function play(b64) {
-  if (agentMuted || !ctx) return;
+// play queues one clip. force plays it even with the agent muted: the user
+// asked for it (read aloud, voice preview).
+function play(b64, force) {
+  if ((agentMuted && !force) || !ctx) return;
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   const gen = turnAudio;
   // Decode in order, so sentence two cannot start before sentence one.
@@ -164,6 +167,102 @@ function addMessage(role, text) {
   return { msg, body, textEl };
 }
 
+// addActions puts the read-aloud button under a finished reply.
+function addActions(m) {
+  const row = make("div", "actions");
+  const b = make("button", "icon-btn");
+  b.type = "button";
+  b.title = "Read aloud";
+  b.setAttribute("aria-label", "Read aloud");
+  b.setAttribute("aria-pressed", "false");
+  b.appendChild(icon("play"));
+  b.addEventListener("click", () => {
+    if (readingBtn === b) { silence(); idleStatus(); return; }
+    const text = [...m.body.querySelectorAll(".text")].map((t) => t.textContent).join("\n");
+    readAloud(text, b);
+  });
+  row.appendChild(b);
+  m.body.appendChild(row);
+}
+
+// ---- read aloud ----
+
+let reading = null, readingBtn = null;
+
+function endReading() {
+  if (reading) { reading.abort(); reading = null; }
+  if (readingBtn) {
+    readingBtn.setAttribute("aria-pressed", "false");
+    setIcon(readingBtn, "play");
+    readingBtn.title = "Read aloud";
+    readingBtn = null;
+  }
+}
+
+// readAloud speaks text in the chosen voice and speed through /api/speak.
+// It stops whatever is playing first. btn, if given, becomes a stop button
+// until the speech ends.
+async function readAloud(text, btn, voice) {
+  if (!text.trim()) return;
+  ensureAudio();
+  silence();
+  const ctl = new AbortController();
+  reading = ctl;
+  const gen = turnAudio;
+  if (btn) {
+    readingBtn = btn;
+    btn.setAttribute("aria-pressed", "true");
+    setIcon(btn, "stop");
+    btn.title = "Stop reading";
+  }
+  setStatus("speaking", "Speaking");
+  try {
+    const res = await api("/api/speak?" + voiceQuery(voice), {
+      method: "POST", headers: { "Content-Type": "text/plain; charset=utf-8" }, body: text, signal: ctl.signal,
+    });
+    if (!res.ok) throw new Error("server " + res.status);
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const ev = JSON.parse(buf.slice(0, nl));
+        buf = buf.slice(nl + 1);
+        if (gen !== turnAudio) return;
+        if (ev.type === "audio") play(ev.audio, true);
+        if (ev.type === "error") addError(ev.text);
+      }
+    }
+  } catch (e) {
+    if (e.name !== "AbortError") addError("Couldn't read that aloud: " + e.message);
+  } finally {
+    if (reading === ctl) reading = null;
+    // The button stays a stop button until the last clip finishes.
+    if (btn && readingBtn === btn) whenQuiet(() => { if (readingBtn === btn && !reading) endReading(); });
+    if (!speaking()) idleStatus();
+  }
+}
+
+// whenQuiet runs f once nothing is playing.
+function whenQuiet(f) {
+  const tick = () => (sources.length ? setTimeout(tick, 150) : f());
+  tick();
+}
+
+// voiceQuery is the voice and speed picked in Settings; nothing picked means
+// the server's defaults.
+function voiceQuery(voice) {
+  const q = new URLSearchParams();
+  const v = voice || localStorage.getItem("voice");
+  if (v) q.set("voice", v);
+  if (localStorage.getItem("speed")) q.set("speed", localStorage.getItem("speed"));
+  return q;
+}
+
 function addMeta(m, iconName, text, cls) {
   let meta = m.body.querySelector(".meta");
   if (!meta) { meta = make("div", "meta"); m.body.appendChild(meta); }
@@ -181,7 +280,8 @@ function addError(text) {
 function renderConversation(c) {
   el.log.textContent = "";
   for (const m of c.messages || []) {
-    addMessage(m.role === "user" ? "user" : "bot", m.text);
+    const shown = addMessage(m.role === "user" ? "user" : "bot", m.text);
+    if (m.role !== "user") addActions(shown);
   }
   showEmpty(!(c.messages || []).length);
   scrollDown(true);
@@ -247,6 +347,7 @@ async function openConversation(id) {
   if (id === convId && el.log.childElementCount) return;
   stopReply();
   convId = id;
+  renderPlaceholder();
   history.replaceState(null, "", "#/c/" + id);
   renderList();
   el.log.textContent = "";
@@ -267,6 +368,7 @@ function newConversation() {
   closeDrawer();
   stopReply();
   convId = "";
+  renderPlaceholder();
   history.replaceState(null, "", location.pathname);
   el.log.textContent = "";
   showEmpty(true);
@@ -306,9 +408,9 @@ async function sendTurn(body, contentType, typed) {
   const sentAt = performance.now();
   let firstAudioAt = 0;
 
-  const q = new URLSearchParams({ c: convId, speak: agentMuted ? "0" : "1" });
-  // Only a speed picked in Settings is sent; otherwise the server's default.
-  if (localStorage.getItem("speed")) q.set("speed", localStorage.getItem("speed"));
+  const q = voiceQuery();
+  q.set("c", convId);
+  q.set("speak", agentMuted ? "0" : "1");
   try {
     const res = await api("/api/turn?" + q, {
       method: "POST",
@@ -341,6 +443,7 @@ async function sendTurn(body, contentType, typed) {
             convId = ev.id;
             history.replaceState(null, "", "#/c/" + ev.id);
             if (typed) el.title.textContent = typed;
+            renderPlaceholder();
             loadList();
             break;
           case "transcript":
@@ -386,6 +489,7 @@ async function sendTurn(body, contentType, typed) {
             if (t.llm_first_text != null) parts.push("first text " + sec(t.llm_first_text));
             if (firstAudioAt) parts.push("first audio " + sec(firstAudioAt - sentAt));
             if (parts.length) addMeta(bot, null, parts.join(" · "), "timings");
+            addActions(bot);
             loadList();
             break;
           }
@@ -549,7 +653,11 @@ function renderVoice() {
   el.muteAgent.setAttribute("aria-pressed", String(agentMuted));
   setIcon(el.muteAgent, agentMuted ? "speaker-off" : "speaker");
   el.muteAgent.title = agentMuted ? "Unmute the agent (replies are spoken)" : "Mute the agent (replies are text only)";
-  el.input.placeholder = voiceOn ? (micMuted ? "Mic muted. Type a message" : "Listening. Talk, or type a message") : "Message Sprite Agent";
+  renderPlaceholder();
+}
+
+function renderPlaceholder() {
+  el.input.placeholder = convId ? "Write a message..." : "How can I help?";
 }
 
 el.voice.addEventListener("click", () => (voiceOn ? stopVoice() : startVoice()));
@@ -591,6 +699,26 @@ el.speed.addEventListener("input", showSpeed);
 el.speed.addEventListener("change", () => localStorage.setItem("speed", el.speed.value));
 initSpeed();
 
+// Voice picker: filled from /api/me. Picking one saves it and plays a
+// sample in it, at the chosen speed.
+function initVoices(list, serverDefault) {
+  el.voicePick.textContent = "";
+  for (const v of list || []) {
+    const o = make("option", "", `${v.name} · ${v.accent}, ${v.about}`);
+    o.value = v.id;
+    el.voicePick.appendChild(o);
+  }
+  el.voicePick.value = localStorage.getItem("voice") || serverDefault || "";
+}
+el.voicePick.addEventListener("change", () => {
+  localStorage.setItem("voice", el.voicePick.value);
+  const name = el.voicePick.selectedOptions[0].textContent.split(" · ")[0];
+  readAloud(`Hi, I'm ${name}. This is how I'll sound.`);
+});
+el.speed.addEventListener("change", () => {
+  readAloud("This is how fast I'll talk.");
+});
+
 function closeDrawer() {
   document.body.classList.remove("drawer-open");
   el.scrim.hidden = true;
@@ -614,6 +742,7 @@ el.newChat.addEventListener("click", newConversation);
     el.who.textContent = me.name;
     el.avatar.textContent = (me.name || "?").slice(0, 1);
     initSpeed(me.speed);
+    initVoices(me.voices, me.voice);
   } catch (_) {}
   const m = location.hash.match(/^#\/c\/([0-9a-f]{16})$/);
   await loadList();

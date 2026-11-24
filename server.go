@@ -55,6 +55,7 @@ func (a *app) routes() http.Handler {
 	mux.Handle("GET /api/conversations/{id}", a.api(a.getConversation))
 	mux.Handle("DELETE /api/conversations/{id}", a.api(a.deleteConversation))
 	mux.Handle("POST /api/turn", a.api(a.turn))
+	mux.Handle("POST /api/speak", a.api(a.speak))
 	return securityHeaders(mux)
 }
 
@@ -121,7 +122,76 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func (a *app) me(w http.ResponseWriter, r *http.Request, user string) {
-	writeJSON(w, map[string]any{"name": user, "fake": a.cfg.Fake, "speed": a.cfg.TTSSpeed})
+	writeJSON(w, map[string]any{"name": user, "fake": a.cfg.Fake,
+		"speed": a.cfg.TTSSpeed, "voice": a.cfg.TTSVoice, "voices": voices})
+}
+
+// choice reads the voice and speed the page asked for.
+func choice(r *http.Request) voiceChoice {
+	q := r.URL.Query()
+	return voiceChoice{Voice: ttsVoice(q.Get("voice")), Speed: ttsSpeed(q.Get("speed"))}
+}
+
+// speak reads text aloud: the speaker button under a reply, and the voice
+// preview in Settings. It streams the same audio events as a turn, one per
+// sentence, in order, then done. Sentences are synthesized a few at a time,
+// so the first is heard while later ones are made, without firing dozens of
+// requests at Deepgram for a long reply.
+func (a *app) speak(w http.ResponseWriter, r *http.Request, user string) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxTyped))
+	if err != nil {
+		http.Error(w, "text too long", http.StatusRequestEntityTooLarge)
+		return
+	}
+	var cut sentences
+	parts := cut.push(string(body))
+	if s := cut.flush(); s != "" {
+		parts = append(parts, s)
+	}
+	vc := choice(r)
+	ctx := r.Context()
+	results := make([]chan synthResult, len(parts))
+	for i := range results {
+		results[i] = make(chan synthResult, 1)
+	}
+	slots := make(chan struct{}, 4)
+	go func() {
+		for i, s := range parts {
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			go func() {
+				defer func() { <-slots }()
+				b, mime, err := a.tts.Synthesize(ctx, s, vc)
+				results[i] <- synthResult{b, mime, err}
+			}()
+		}
+	}()
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	flusher, _ := w.(http.Flusher)
+	enc := json.NewEncoder(w)
+	for _, res := range results {
+		var r synthResult
+		select {
+		case r = <-res:
+		case <-ctx.Done():
+			return
+		}
+		if r.err != nil {
+			log.Printf("%s: read aloud: %v", user, r.err)
+			enc.Encode(event{Type: "error", Text: "I couldn't read that aloud."})
+			return
+		}
+		enc.Encode(event{Type: "audio", Audio: base64.StdEncoding.EncodeToString(r.audio), Mime: r.mime})
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	enc.Encode(event{Type: "done"})
 }
 
 // ttsSpeed checks a speaking rate chosen in the page. Deepgram takes 0.7 to
@@ -188,7 +258,7 @@ const maxTyped = 8000
 func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 	start := time.Now()
 	speak := r.URL.Query().Get("speak") != "0"
-	speed := ttsSpeed(r.URL.Query().Get("speed"))
+	vc := choice(r)
 	conv, err := a.store.get(user, r.URL.Query().Get("c"))
 	newConv := false
 	if errors.Is(err, errNotFound) && r.URL.Query().Get("c") == "" {
@@ -276,7 +346,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 		say := func(s string) {
 			res := make(chan synthResult, 1)
 			go func() {
-				b, mime, err := a.tts.Synthesize(ctx, s, speed)
+				b, mime, err := a.tts.Synthesize(ctx, s, vc)
 				res <- synthResult{b, mime, err}
 			}()
 			queue <- queued{s, res}

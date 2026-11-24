@@ -26,8 +26,12 @@ Beside Voice: mute your microphone, and mute the agent (replies are then text
 only, and no speech is made for them). The send button turns into
 a stop button while a reply is streaming or still being spoken (Esc does the
 same). Settings holds "Let me talk over it", which lets you interrupt by
-speaking (use headphones, or it hears itself), the voice speed (0.7 to 1.5,
-kept per browser; `TTS_SPEED` is the default), and per-reply timings.
+speaking (use headphones, or it hears itself), the voice (any of
+Deepgram's 41 English Aura-2 voices, listed in `voices.go`; `TTS_VOICE` is the
+default), the voice speed (0.7 to 1.5; `TTS_SPEED` is the default), both kept
+per browser and previewed when changed, and per-reply timings. The speaker
+button under each reply reads it aloud (`POST /api/speak`), even with the
+agent muted.
 
 Conversations are listed in the sidebar (a menu on phones), titled by their
 first message, and kept per user as JSON files under

@@ -19,9 +19,15 @@ type transcriber interface {
 }
 
 type synthesizer interface {
-	// Synthesize returns spoken audio for text and its MIME type. speed is
-	// the speaking rate (0.7 to 1.5); empty means the configured TTS_SPEED.
-	Synthesize(ctx context.Context, text, speed string) ([]byte, string, error)
+	// Synthesize returns spoken audio for text and its MIME type. Empty
+	// fields of v mean the configured TTS_VOICE and TTS_SPEED.
+	Synthesize(ctx context.Context, text string, v voiceChoice) ([]byte, string, error)
+}
+
+// voiceChoice is the voice and speaking rate (0.7 to 1.5) picked in the
+// page, already checked by ttsVoice and ttsSpeed.
+type voiceChoice struct {
+	Voice, Speed string
 }
 
 func newSpeech(cfg config) (transcriber, synthesizer) {
@@ -93,10 +99,14 @@ func (d *deepgram) Transcribe(ctx context.Context, wav []byte) (string, error) {
 	return r.Results.Channels[0].Alternatives[0].Transcript, nil
 }
 
-func (d *deepgram) Synthesize(ctx context.Context, text, speed string) ([]byte, string, error) {
+func (d *deepgram) Synthesize(ctx context.Context, text string, v voiceChoice) ([]byte, string, error) {
 	// MP3: every browser decodes it, including Safari on iOS, and it is a
 	// tenth the size of WAV over a phone connection.
-	q := url.Values{"model": {d.cfg.TTSVoice}, "encoding": {"mp3"}}
+	model, speed := v.Voice, v.Speed
+	if model == "" {
+		model = d.cfg.TTSVoice
+	}
+	q := url.Values{"model": {model}, "encoding": {"mp3"}}
 	if speed == "" {
 		speed = d.cfg.TTSSpeed
 	}
@@ -121,7 +131,7 @@ func (fakeSpeech) Transcribe(ctx context.Context, wav []byte) (string, error) {
 	return fmt.Sprintf("This is a fake transcript of %.1f seconds of audio.", secs), nil
 }
 
-func (fakeSpeech) Synthesize(ctx context.Context, text, speed string) ([]byte, string, error) {
+func (fakeSpeech) Synthesize(ctx context.Context, text string, v voiceChoice) ([]byte, string, error) {
 	time.Sleep(100 * time.Millisecond)
 	return tone(440, 0.04*float64(len(text))), "audio/wav", nil
 }

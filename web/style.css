@@ -184,6 +184,21 @@ body:not(.timings-on) .timings { display: none; }
 .switch strong { display: block; font-size: 14px; font-weight: 550; }
 .switch small { display: block; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
 
+.field { padding: 10px; border-radius: 10px; }
+.field label { display: block; font-size: 14px; }
+.field strong { font-weight: 550; }
+.field select { width: 100%; margin: 8px 0 4px; padding: 7px 10px; border-radius: 8px; font: inherit; font-size: 13.5px;
+  color: var(--fg); background: var(--bg); border: 1px solid var(--line); }
+.field small { display: block; font-size: 12.5px; color: var(--muted); }
+.popover { max-height: min(70vh, 560px); overflow-y: auto; }
+
+/* Under each reply: read it aloud. */
+.actions { display: flex; gap: 2px; margin: 4px 0 0 -6px; }
+.actions .icon-btn { width: 28px; height: 28px; color: var(--muted); }
+.actions .icon-btn svg { width: 16px; height: 16px; }
+.actions .icon-btn:hover, .actions .icon-btn[aria-pressed="true"] { color: var(--fg); }
+.actions .icon-btn[aria-pressed="true"] { color: var(--accent); }
+
 .slider { padding: 10px; border-radius: 10px; }
 .slider:hover { background: var(--hover); }
 .slider label { display: flex; justify-content: space-between; font-size: 14px; }
