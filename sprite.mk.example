@@ -1,0 +1,4 @@
+# Copy to sprite.mk (git-ignored) and fill in from the gateway list.
+SPRITE = hackathon
+DEEPGRAM_CONN =
+ANTHROPIC_CONN =

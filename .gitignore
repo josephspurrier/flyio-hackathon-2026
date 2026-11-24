@@ -1,0 +1,11 @@
+# Secrets and runtime state: this repo goes public.
+data/
+users.txt
+.env
+.env.*
+.sprite
+bin/
+sprite.mk
+/fly-hackathon
+/flyio-hackathon-2026
+*.wav

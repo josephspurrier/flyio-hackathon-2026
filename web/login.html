@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="login">
+<main>
+  <h1>Sign in</h1>
+  <p class="muted">This voice agent is open to invited judges. Use the name and password you were sent.</p>
+  {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="/login">
+    <label>Name <input name="name" autocomplete="username" autocapitalize="none" value="{{.Name}}" required autofocus></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Sign in</button>
+  </form>
+</main>
+</body>
+</html>

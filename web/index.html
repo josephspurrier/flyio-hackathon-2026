@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Voice agent</title>
+<link rel="stylesheet" href="/style.css">
+<!-- Silero VAD in the browser. Versions are pinned: the VAD bundle loads its
+     model, worklet and the onnxruntime wasm from these same paths. -->
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.wasm.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/bundle.min.js"></script>
+</head>
+<body>
+<header>
+  <h1>Voice agent</h1>
+  <form method="post" action="/logout"><button class="link" type="submit">Sign out</button></form>
+</header>
+
+<main>
+  <div id="log" aria-live="polite"></div>
+</main>
+
+<footer>
+  <div id="status" class="status idle">Tap Start, then just talk.</div>
+  <div class="controls">
+    <button id="start" class="primary">Start</button>
+    <button id="reset" title="Forget this conversation">New conversation</button>
+  </div>
+  <label class="toggle">
+    <input type="checkbox" id="interrupt">
+    Let me talk over it (use headphones, or it hears itself)
+  </label>
+  <div id="timings" class="muted small"></div>
+</footer>
+
+<script src="/app.js"></script>
+</body>
+</html>
