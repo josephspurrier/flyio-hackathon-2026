@@ -120,5 +120,19 @@ SDK models projects, tickets or decisions, so that is our own state.
   - A public hub with workers polling it would also survive restarts; it
     was not chosen because the API path needs no new public routes and no
     credential on the worker.
+- ~~The inbox and outbox~~ Spiked 2026-11-24 on `worker-test` with a
+  shell stand-in for the worker service:
+  - `PUT fs/write?path=...&mkdir=true` (raw bytes) then `POST fs/rename`
+    (`{"source","dest"}`) hands over a ticket atomically; the worker never
+    sees a half-written file.
+  - Ticket written to its `done` event read back with `fs/read`: 1076 ms,
+    of which 900 ms was the stand-in's own sleeps (about 200 ms of API and
+    polling).
+  - `fs/read` honours `Range: bytes=<n>-` (206), so the hub catches up from
+    the byte offset it last stored, not the whole file.
+  - Live follow works with a Go-style duration: `services/worker/logs?
+    lines=1&duration=4s` stayed open 4.07 s and streamed each tick as it
+    was written. A bare number (`4`, `4000`) returns at once. The hub
+    re-opens the follow in a loop and uses the outbox for anything missed.
 - The network policy: limiting each worker's outbound traffic to GitHub
   and the gateway.

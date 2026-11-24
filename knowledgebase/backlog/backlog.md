@@ -17,6 +17,8 @@ Each item names its first concrete step.
 - [x] **Spike a hub restart mid-ticket** (done 2026-11-24): an exec dies
   with its client; a service on the worker survives, so the worker is a
   service with an inbox and an outbox.
+- [x] **Spike the inbox and outbox** (done 2026-11-24): write and rename,
+  ranged reads and live log follow all work.
 - [ ] **Network policy:** a worker's outbound traffic limited to GitHub and
   the gateway.
 - [ ] **Store:** projects, tickets, decisions and workers as JSON under
