@@ -2,3 +2,6 @@
 SPRITE = hackathon
 DEEPGRAM_CONN =
 ANTHROPIC_CONN =
+# Optional backup of conversations and memory to Tigris.
+TIGRIS_CONN =
+BUCKET =

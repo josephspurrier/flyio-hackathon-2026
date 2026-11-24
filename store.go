@@ -22,8 +22,9 @@ import (
 // database: a judge has a handful of conversations, and the Sprite's disk
 // persists between runs, so they survive a restart or a deploy.
 type store struct {
-	dir string
-	mu  sync.Mutex
+	dir    string
+	mu     sync.Mutex
+	mirror *mirror // nil when mirroring is off
 }
 
 type message struct {
@@ -102,7 +103,11 @@ func (s *store) write(user string, c *conversation) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, p)
+	if err := os.Rename(tmp, p); err != nil {
+		return err
+	}
+	s.mirror.mark(p)
+	return nil
 }
 
 // list returns the user's conversations, newest first, without messages.
@@ -148,9 +153,11 @@ func (s *store) delete(user, id string) error {
 	defer s.mu.Unlock()
 	if err := os.Remove(p); errors.Is(err, os.ErrNotExist) {
 		return errNotFound
-	} else {
+	} else if err != nil {
 		return err
 	}
+	s.mirror.mark(p)
+	return nil
 }
 
 // add appends one exchange. The first one also names the conversation.

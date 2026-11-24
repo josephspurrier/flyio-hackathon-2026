@@ -56,6 +56,25 @@ moods, one-off plans), each in a new conversation with an empty memory. It
 deletes what it made. Measured 2026-11-24 with Sonnet 5.5, `TRIES=2`: 40 of 40
 right.
 
+Backup: with `MIRROR_URL` set, conversations and memory are copied to a
+Tigris bucket in the background (`mirror.go`). The Sprite's disk stays the
+store the server reads and writes, so no turn waits on the network: a write
+marks its file and returns, and about a second later one upload sends it
+(several writes to the same file become one). Failed uploads retry every 30
+s, and stopping the service (a deploy) sends whatever is left. At start the
+server downloads what only the bucket has, so a rebuilt Sprite comes back
+with everyone's conversations, and uploads what only the disk has. Only
+`conversations/` and `memory/` are copied: the session key and TLS files stay
+on the disk. Losing the disk loses at most the last second of writes; a
+delete that had not synced before a crash comes back at the next start.
+Tested on the Sprite 2026-11-24: the 9 existing files went up at the first
+start, byte for byte; a server started on an empty `DATA_DIR` got all 9 back,
+identical to the live ones; 10 bench turns' writes and deletes reached the
+bucket within a few seconds. Each upload through the gateway takes about
+0.2 to 0.3 s, off the turn's path. `to first audio` over 10 Sonnet turns:
+median 3.2 s without the mirror, 3.3 s with it, within Sonnet's spread (2.0
+to 4.9 s); the mirror only marks a file during a turn.
+
 ## Running it
 
 ```bash
@@ -68,7 +87,23 @@ make run         # real APIs from your machine: DEEPGRAM_API_KEY, ANTHROPIC_API_
 On a Sprite: put logins in `~/voice/users.txt` there (`name:password` per
 line), copy `sprite.mk.example` to `sprite.mk` with your connection IDs, then
 `make deploy` (build, push, restart) and `make service` (create the service
-with its settings). `make logs` tails the log. `bench.sh` runs on the Sprite
+with its settings). `make logs` tails the log.
+
+Connectors: in the Sprites dashboard, connect Anthropic, Deepgram and Tigris.
+List the connection IDs from inside the Sprite with
+`curl -s https://api.sprites.dev/v1/gateway/list` and put them in
+`sprite.mk`.
+
+Tigris bucket for the backup, with the Tigris CLI:
+
+```bash
+npx -y @tigrisdata/cli login
+npx -y @tigrisdata/cli buckets create <name> --access private --enable-snapshots --soft-delete --retention-days 7
+```
+
+Put the name in `sprite.mk` as `BUCKET`, then `make service`. Snapshots and
+soft delete are the bucket's own undo for a bad sync. `MIRROR_URL=file://<dir>`
+mirrors to a folder instead, for trying it locally. `bench.sh` runs on the Sprite
 and times spoken turns end to end; `memcheck.sh` checks memory saving.
 
 ## Settings
@@ -77,5 +112,6 @@ Environment variables, read in `config.go`: `MODEL` (default
 `claude-sonnet-5-5`), `EFFORT`, `TTS_VOICE`, `TTS_SPEED` (0.7 to 1.5),
 `STT_MODEL`, `TURN_LIMIT` (turns per user per day), `USERS` or `USERS_FILE`,
 `DEEPGRAM_BASE` and `ANTHROPIC_BASE` (gateway URLs on a Sprite), `DATA_DIR`
-(session key, certificate, conversations, memory), `FAKE` (say "search" to see a fake
+(session key, certificate, conversations, memory), `MIRROR_URL` (the
+bucket to back conversations and memory up to; empty is off), `FAKE` (say "search" to see a fake
 web search), `TLS=self`.

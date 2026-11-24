@@ -19,8 +19,9 @@ import (
 // time; only saving or forgetting one does. The user sees and edits them in
 // the page's Memory panel.
 type memories struct {
-	dir string
-	mu  sync.Mutex
+	dir    string
+	mu     sync.Mutex
+	mirror *mirror // nil when mirroring is off
 }
 
 type memo struct {
@@ -75,7 +76,11 @@ func (m *memories) write(user string, ms []memo) error {
 	if err := os.WriteFile(p+".tmp", b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(p+".tmp", p)
+	if err := os.Rename(p+".tmp", p); err != nil {
+		return err
+	}
+	m.mirror.mark(p)
+	return nil
 }
 
 // list returns the user's memories, oldest first.

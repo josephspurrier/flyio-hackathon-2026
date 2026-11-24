@@ -29,6 +29,17 @@ func main() {
 	auth := newAuth(cfg)
 	app := &app{cfg: cfg, auth: auth, stt: stt, tts: tts, brain: brain, store: newStore(cfg.DataDir), mem: newMemories(cfg.DataDir)}
 
+	// MIRROR_URL copies conversations and memory to a bucket in the
+	// background (see mirror.go). It is pulled from before serving, so a
+	// rebuilt Sprite starts with everyone's data.
+	mirror := newMirror(cfg.DataDir, os.Getenv("MIRROR_URL"))
+	// A failed pull still serves: the judges reaching the page matters more,
+	// and uploads only add or replace files, so the bucket keeps what it had.
+	if err := mirror.restore(context.Background()); err != nil {
+		log.Printf("mirror: restore failed, serving from disk: %v", err)
+	}
+	app.store.mirror, app.mem.mirror = mirror, mirror
+
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           app.routes(),
@@ -37,6 +48,10 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if mirror != nil {
+		go mirror.run(ctx)
+		defer mirror.wait()
+	}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
