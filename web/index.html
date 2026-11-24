@@ -2,37 +2,109 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Voice agent</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0f1014" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<title>Voice Agent</title>
 <link rel="stylesheet" href="/style.css">
 <!-- Silero VAD in the browser. Versions are pinned: the VAD bundle loads its
      model, worklet and the onnxruntime wasm from these same paths. -->
-<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.wasm.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.wasm.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/bundle.min.js" defer></script>
 </head>
-<body>
-<header>
-  <h1>Voice agent</h1>
-  <form method="post" action="/logout"><button class="link" type="submit">Sign out</button></form>
-</header>
+<body class="app">
 
-<main>
-  <div id="log" aria-live="polite"></div>
-</main>
+<!-- Icons, drawn once and used by reference. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+    <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M15 9.3V6a3 3 0 0 0-5.7-1.3M9 9v2a3 3 0 0 0 4.9 2.3M5 11a7 7 0 0 0 11.5 5.4M19 11a7 7 0 0 1-.6 2.8M12 18v3M3 3l18 18"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+    <symbol id="i-speaker-off" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9 6 6M22 9l-6 6"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 12h2M7 8v8M11 5v14M15 8v8M19 10v4M21 12h0"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z"/></symbol>
+  </defs>
+</svg>
 
-<footer>
-  <div id="status" class="status idle">Tap Start, then just talk.</div>
-  <div class="controls">
-    <button id="start" class="primary">Start</button>
-    <button id="reset" title="Forget this conversation">New conversation</button>
+<aside id="sidebar" class="sidebar" aria-label="Conversations">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"><svg><use href="#i-wave"/></svg></span>
+    <span class="brand-name">Voice Agent</span>
   </div>
-  <label class="toggle">
-    <input type="checkbox" id="interrupt">
-    Let me talk over it (use headphones, or it hears itself)
-  </label>
-  <div id="timings" class="muted small"></div>
-</footer>
+  <button id="new-chat" class="new-chat"><svg><use href="#i-plus"/></svg>New conversation</button>
+  <nav id="conversations" class="conversations"></nav>
+  <div class="account">
+    <span class="avatar" id="avatar" aria-hidden="true"></span>
+    <span class="who" id="who"></span>
+    <form method="post" action="/logout">
+      <button class="icon-btn" type="submit" title="Sign out" aria-label="Sign out"><svg><use href="#i-logout"/></svg></button>
+    </form>
+  </div>
+</aside>
+<div id="scrim" class="scrim" hidden></div>
 
-<script src="/app.js"></script>
+<div class="main">
+  <header class="topbar">
+    <button id="menu" class="icon-btn menu-btn" aria-label="Conversations" aria-controls="sidebar" aria-expanded="false"><svg><use href="#i-menu"/></svg></button>
+    <h1 id="title" class="title">New conversation</h1>
+    <div id="status" class="status" hidden><span class="dot"></span><span id="status-text"></span></div>
+  </header>
+
+  <main id="scroll" class="scroll">
+    <div id="empty" class="empty">
+      <span class="logo big" aria-hidden="true"><svg><use href="#i-wave"/></svg></span>
+      <h2>How can I help?</h2>
+      <p>Type below, or turn on the microphone and just talk. Answers are spoken aloud unless you mute me.</p>
+      <div class="suggestions">
+        <button class="suggestion">What's the weather like today?</button>
+        <button class="suggestion">Explain how a Fly.io Sprite works</button>
+        <button class="suggestion">Give me a quick dinner idea</button>
+        <button class="suggestion">What's in the news today?</button>
+      </div>
+    </div>
+    <div id="log" class="log" aria-live="polite"></div>
+  </main>
+
+  <footer class="composer-wrap">
+    <form id="composer" class="composer">
+      <textarea id="input" rows="1" placeholder="Message Voice Agent" aria-label="Message" autocomplete="off"></textarea>
+      <div class="composer-bar">
+        <div class="left">
+          <button type="button" id="voice" class="pill" aria-pressed="false" title="Talk instead of typing">
+            <svg><use href="#i-mic"/></svg><span>Voice</span>
+          </button>
+          <button type="button" id="mute-mic" class="icon-btn" aria-pressed="false" title="Mute my microphone" hidden>
+            <svg><use href="#i-mic"/></svg>
+          </button>
+          <button type="button" id="mute-agent" class="icon-btn" aria-pressed="false" title="Mute the agent's voice">
+            <svg><use href="#i-speaker"/></svg>
+          </button>
+          <div class="menu-anchor">
+            <button type="button" id="settings" class="icon-btn" title="Settings" aria-haspopup="true" aria-expanded="false"><svg><use href="#i-settings"/></svg></button>
+            <div id="settings-menu" class="popover" hidden>
+              <label class="switch"><input type="checkbox" id="interrupt"><span class="track"></span>
+                <span><strong>Let me talk over it</strong><small>Interrupt a reply by speaking. Use headphones, or it hears itself.</small></span></label>
+              <label class="switch"><input type="checkbox" id="show-timings"><span class="track"></span>
+                <span><strong>Show timings</strong><small>Latency of each reply, under it.</small></span></label>
+            </div>
+          </div>
+        </div>
+        <button type="submit" id="send" class="send" aria-label="Send" disabled><svg><use href="#i-send"/></svg></button>
+      </div>
+    </form>
+    <p class="fineprint">Speech and replies go through Deepgram and Anthropic. Answers can be wrong.</p>
+  </footer>
+</div>
+
+<template id="tpl-thinking"><span class="typing" aria-label="Thinking"><i></i><i></i><i></i></span></template>
+<script src="/app.js" defer></script>
 </body>
 </html>

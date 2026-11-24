@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"io"
 	"io/fs"
@@ -19,12 +20,12 @@ import (
 const maxClip = 8 << 20
 
 type app struct {
-	cfg    config
-	auth   *auth
-	stt    transcriber
-	tts    synthesizer
-	brain  brain
-	convos *convos
+	cfg   config
+	auth  *auth
+	stt   transcriber
+	tts   synthesizer
+	brain brain
+	store *store
 }
 
 var loginTmpl = template.Must(template.ParseFS(webFS, "web/login.html"))
@@ -40,8 +41,11 @@ func (a *app) routes() http.Handler {
 	mux.Handle("GET /{$}", a.page(static, "index.html"))
 	mux.Handle("GET /app.js", a.page(static, "app.js"))
 	mux.Handle("GET /style.css", http.FileServerFS(static))
+	mux.Handle("GET /api/me", a.api(a.me))
+	mux.Handle("GET /api/conversations", a.api(a.listConversations))
+	mux.Handle("GET /api/conversations/{id}", a.api(a.getConversation))
+	mux.Handle("DELETE /api/conversations/{id}", a.api(a.deleteConversation))
 	mux.Handle("POST /api/turn", a.api(a.turn))
-	mux.Handle("POST /api/reset", a.api(a.reset))
 	return securityHeaders(mux)
 }
 
@@ -101,8 +105,39 @@ func (a *app) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
-func (a *app) reset(w http.ResponseWriter, r *http.Request, user string) {
-	a.convos.reset(user)
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(v)
+}
+
+func (a *app) me(w http.ResponseWriter, r *http.Request, user string) {
+	writeJSON(w, map[string]any{"name": user, "fake": a.cfg.Fake})
+}
+
+func (a *app) listConversations(w http.ResponseWriter, r *http.Request, user string) {
+	cs, err := a.store.list(user)
+	if err != nil {
+		http.Error(w, "could not list conversations", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, cs)
+}
+
+func (a *app) getConversation(w http.ResponseWriter, r *http.Request, user string) {
+	c, err := a.store.get(user, r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, c)
+}
+
+func (a *app) deleteConversation(w http.ResponseWriter, r *http.Request, user string) {
+	if err := a.store.delete(user, r.PathValue("id")); err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -110,24 +145,52 @@ func (a *app) reset(w http.ResponseWriter, r *http.Request, user string) {
 type event struct {
 	Type    string         `json:"type"`
 	Text    string         `json:"text,omitempty"`
+	ID      string         `json:"id,omitempty"`
 	Audio   string         `json:"audio,omitempty"`
 	Mime    string         `json:"mime,omitempty"`
 	Timings map[string]int `json:"timings,omitempty"`
 }
 
-// turn takes one utterance and streams back, as NDJSON: the transcript, then
-// each reply sentence with its audio in order, then the timings. Sentences
-// are synthesized in parallel as they are written but sent in order, so the
-// first is heard while later ones are still being made.
+// maxTyped caps a typed message; a spoken turn is capped by maxClip.
+const maxTyped = 8000
+
+// turn takes one message, spoken (an audio/wav body) or typed (text/plain),
+// in conversation ?c=<id> (a new one when empty), and streams back NDJSON:
+//
+//	conversation {id}   when a new conversation was made for this turn
+//	transcript {text}   what was heard, for a spoken turn
+//	delta {text}        reply text as it is written
+//	searching           a web search started
+//	audio {audio,mime}  each sentence's speech, in order (unless ?speak=0)
+//	done {timings}
+//
+// Sentences are synthesized in parallel as they are written but sent in
+// order, so the first is heard while later ones are still being made.
 func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 	start := time.Now()
+	speak := r.URL.Query().Get("speak") != "0"
+	conv, err := a.store.get(user, r.URL.Query().Get("c"))
+	newConv := false
+	if errors.Is(err, errNotFound) && r.URL.Query().Get("c") == "" {
+		conv, err = a.store.create(user)
+		newConv = true
+	}
+	if err != nil {
+		http.Error(w, "no such conversation", http.StatusNotFound)
+		return
+	}
 	if !a.auth.spend(user) {
 		http.Error(w, "daily limit reached", http.StatusTooManyRequests)
 		return
 	}
-	wav, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxClip))
+	spoken := strings.HasPrefix(r.Header.Get("Content-Type"), "audio/")
+	limit := int64(maxTyped)
+	if spoken {
+		limit = maxClip
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
-		http.Error(w, "clip too large", http.StatusRequestEntityTooLarge)
+		http.Error(w, "message too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 
@@ -150,27 +213,36 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 	// context then stops Claude and any synthesis still running.
 	ctx := r.Context()
 
-	said, err := a.stt.Transcribe(ctx, wav)
-	timings["stt"] = ms(time.Now())
-	if err != nil {
-		log.Printf("%s: transcribe: %v", user, err)
-		send(event{Type: "error", Text: "I couldn't transcribe that."})
-		return
+	if newConv {
+		send(event{Type: "conversation", ID: conv.ID})
+	}
+	said := string(body)
+	if spoken {
+		said, err = a.stt.Transcribe(ctx, body)
+		timings["stt"] = ms(time.Now())
+		if err != nil {
+			log.Printf("%s: transcribe: %v", user, err)
+			send(event{Type: "error", Text: "I couldn't transcribe that."})
+			return
+		}
 	}
 	said = strings.TrimSpace(said)
 	if said == "" {
 		send(event{Type: "empty"})
 		return
 	}
-	send(event{Type: "transcript", Text: said})
+	if spoken {
+		send(event{Type: "transcript", Text: said})
+	}
 
-	history := append(a.convos.get(user), anthropicUser(said))
-	deltas := make(chan string)
-	type spoken struct {
+	history := append(conv.history(), anthropicUser(said))
+	deltas := make(chan piece)
+	shown := make(chan event, 64)
+	type queued struct {
 		text  string
 		audio chan synthResult
 	}
-	queue := make(chan spoken, 16)
+	queue := make(chan queued, 16)
 
 	type replyResult struct {
 		text string
@@ -179,27 +251,36 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 	replied := make(chan replyResult, 1)
 	go func() {
 		defer close(queue)
+		defer close(shown)
 		var cut sentences
-		speak := func(s string) {
+		say := func(s string) {
 			res := make(chan synthResult, 1)
 			go func() {
 				b, mime, err := a.tts.Synthesize(ctx, s)
 				res <- synthResult{b, mime, err}
 			}()
-			queue <- spoken{s, res}
+			queue <- queued{s, res}
 		}
 		first := true
 		for d := range deltas {
+			if d.Searching {
+				shown <- event{Type: "searching"}
+				continue
+			}
 			if first {
 				timings["llm_first_text"] = ms(time.Now())
 				first = false
 			}
-			for _, s := range cut.push(d) {
-				speak(s)
+			shown <- event{Type: "delta", Text: d.Text}
+			if !speak {
+				continue
+			}
+			for _, s := range cut.push(d.Text) {
+				say(s)
 			}
 		}
-		if s := cut.flush(); s != "" {
-			speak(s)
+		if s := cut.flush(); s != "" && speak {
+			say(s)
 		}
 	}()
 	go func() {
@@ -207,21 +288,43 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 		replied <- replyResult{text, err}
 	}()
 
+	// Text goes out as soon as it is written; each sentence's audio goes out
+	// in order once it is ready. Both share the one response, so this loop
+	// is the only writer.
 	firstAudio := true
-	for s := range queue {
-		res := <-s.audio
-		if res.err != nil {
-			if ctx.Err() == nil {
-				log.Printf("%s: synthesize: %v", user, res.err)
+	var pending []queued
+	for shown != nil || queue != nil || len(pending) > 0 {
+		var ready chan synthResult
+		if len(pending) > 0 {
+			ready = pending[0].audio
+		}
+		select {
+		case e, ok := <-shown:
+			if !ok {
+				shown = nil
+				continue
 			}
-			send(event{Type: "sentence", Text: s.text})
-			continue
+			send(e)
+		case s, ok := <-queue:
+			if !ok {
+				queue = nil
+				continue
+			}
+			pending = append(pending, s)
+		case res := <-ready:
+			pending = pending[1:]
+			if res.err != nil {
+				if ctx.Err() == nil {
+					log.Printf("%s: synthesize: %v", user, res.err)
+				}
+				continue
+			}
+			if firstAudio {
+				timings["first_audio"] = ms(time.Now())
+				firstAudio = false
+			}
+			send(event{Type: "audio", Audio: base64.StdEncoding.EncodeToString(res.audio), Mime: res.mime})
 		}
-		if firstAudio {
-			timings["first_audio"] = ms(time.Now())
-			firstAudio = false
-		}
-		send(event{Type: "sentence", Text: s.text, Audio: base64.StdEncoding.EncodeToString(res.audio), Mime: res.mime})
 	}
 	rr := <-replied
 	reply, replyErr := rr.text, rr.err
@@ -234,7 +337,9 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	if reply != "" {
-		a.convos.add(user, said, reply)
+		if _, err := a.store.add(user, conv.ID, said, reply); err != nil {
+			log.Printf("%s: save conversation: %v", user, err)
+		}
 	}
 	timings["total"] = ms(time.Now())
 	send(event{Type: "done", Timings: timings})

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -24,9 +23,16 @@ Web search:
 - A search takes a few seconds of silence, so right before searching, say a few words such as "Let me check." Say them only when a search follows: if you need something first, such as the user's city for the weather, just ask. Then give the answer first, in plain words, and name a source only when it matters. Never read out a web address.`
 
 type brain interface {
-	// Reply streams the reply to history as text deltas on out, then closes
-	// out. It returns the whole reply. tz is the user's IANA time zone, or "".
-	Reply(ctx context.Context, history []anthropic.MessageParam, tz string, out chan<- string) (string, error)
+	// Reply streams the reply to history as pieces on out, then closes out.
+	// It returns the whole reply. tz is the user's IANA time zone, or "".
+	Reply(ctx context.Context, history []anthropic.MessageParam, tz string, out chan<- piece) (string, error)
+}
+
+// piece is a bit of a streamed reply: text, or the news that a web search
+// has started (so the page can say so while it runs).
+type piece struct {
+	Text      string
+	Searching bool
 }
 
 func newBrain(cfg config) brain {
@@ -50,7 +56,7 @@ type claude struct {
 	client anthropic.Client
 }
 
-func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, tz string, out chan<- string) (string, error) {
+func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, tz string, out chan<- piece) (string, error) {
 	defer close(out)
 	// Anthropic's own web search runs inside this one request: no tool loop
 	// here. Measured on the Sprite with Sonnet (search_ab.py, 10 questions),
@@ -79,22 +85,27 @@ func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, tz
 		Messages:     history,
 	})
 	var full strings.Builder
-	emit := func(t string) bool {
-		full.WriteString(t)
+	put := func(p piece) bool {
 		select {
-		case out <- t:
+		case out <- p:
 			return true
 		case <-ctx.Done():
 			return false
 		}
 	}
+	emit := func(t string) bool { full.WriteString(t); return put(piece{Text: t}) }
 	for stream.Next() {
 		switch ev := stream.Current().AsAny().(type) {
 		case anthropic.ContentBlockStartEvent:
-			// The text after a search is a new block that starts with no
-			// space ("Let me check.It's sunny"), so the sentence cutter would
-			// never see "Let me check." end. A newline ends it.
-			if ev.ContentBlock.Type == "text" && full.Len() > 0 && !emit("\n") {
+			// Any new block after some text (the search starting, or the
+			// answer after it) ends the text so far with a newline. Without
+			// it "Let me check." has nothing after its period until the
+			// search is over, so the sentence cutter holds it back and the
+			// wait is silent; and the answer would run on ("check.It's").
+			if full.Len() > 0 && !strings.HasSuffix(full.String(), "\n") && !emit("\n") {
+				return full.String(), ctx.Err()
+			}
+			if ev.ContentBlock.Type == "server_tool_use" && !put(piece{Searching: true}) {
 				return full.String(), ctx.Err()
 			}
 		case anthropic.ContentBlockDeltaEvent:
@@ -111,52 +122,42 @@ func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, tz
 // fakeBrain answers without a network, a word at a time like a stream.
 type fakeBrain struct{}
 
-func (fakeBrain) Reply(ctx context.Context, history []anthropic.MessageParam, tz string, out chan<- string) (string, error) {
+func (fakeBrain) Reply(ctx context.Context, history []anthropic.MessageParam, tz string, out chan<- piece) (string, error) {
 	defer close(out)
 	reply := "Got it. This is a fake reply, so you can test the page without any keys. Turn off fake mode to talk to Claude."
+	// Say "search" to see how the page shows a web search.
+	var last string
+	if u := history[len(history)-1].OfUser; u != nil && len(u.Content) > 0 && u.Content[0].OfText != nil {
+		last = strings.ToLower(u.Content[0].OfText.Text)
+	}
+	send := func(p piece) bool {
+		select {
+		case out <- p:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	if strings.Contains(last, "search") {
+		send(piece{Text: "Let me check.\n"})
+		send(piece{Searching: true})
+		time.Sleep(1500 * time.Millisecond)
+		reply = "This is a fake answer, after a fake search."
+		for _, w := range strings.SplitAfter(reply, " ") {
+			if !send(piece{Text: w}) {
+				return "", ctx.Err()
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		return "Let me check.\n" + reply, nil
+	}
 	for _, w := range strings.SplitAfter(reply, " ") {
 		select {
-		case out <- w:
+		case out <- piece{Text: w}:
 		case <-ctx.Done():
 			return "", ctx.Err()
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
 	return reply, nil
-}
-
-// convos keeps each user's conversation in memory. It is lost on restart,
-// which for a demo is a feature: a judge who comes back gets a clean start.
-type convos struct {
-	mu sync.Mutex
-	m  map[string][]anthropic.MessageParam
-}
-
-// maxMessages keeps the request small, and so the first sentence fast.
-const maxMessages = 30
-
-func newConvos() *convos { return &convos{m: map[string][]anthropic.MessageParam{}} }
-
-func (c *convos) get(user string) []anthropic.MessageParam {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return append([]anthropic.MessageParam(nil), c.m[user]...)
-}
-
-func (c *convos) add(user, said, reply string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	h := append(c.m[user],
-		anthropic.NewUserMessage(anthropic.NewTextBlock(said)),
-		anthropic.NewAssistantMessage(anthropic.NewTextBlock(reply)))
-	if len(h) > maxMessages {
-		h = h[len(h)-maxMessages:]
-	}
-	c.m[user] = h
-}
-
-func (c *convos) reset(user string) {
-	c.mu.Lock()
-	delete(c.m, user)
-	c.mu.Unlock()
 }

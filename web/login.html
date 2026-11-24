@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in</title>
+<title>Sign in · Voice Agent</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body class="login">
 <main>
-  <h1>Sign in</h1>
-  <p class="muted">This voice agent is open to invited judges. Use the name and password you were sent.</p>
+  <span class="logo big" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12h2M7 8v8M11 5v14M15 8v8M19 10v4"/></svg></span>
+  <h1>Sign in to Voice Agent</h1>
+  <p class="muted">Open to invited judges. Use the name and password you were sent.</p>
   {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
   <form method="post" action="/login">
     <label>Name <input name="name" autocomplete="username" autocapitalize="none" value="{{.Name}}" required autofocus></label>

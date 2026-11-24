@@ -1,6 +1,6 @@
 # Voice agent on a Fly.io Sprite
 
-A hands-free voice assistant you use from a browser. Built for Fly.io's
+An assistant you talk to or type to, from a browser. Built for Fly.io's
 Hacksgiving 2026 hackathon.
 
 ```
@@ -18,9 +18,17 @@ them.
 
 ## Using it
 
-Tap Start, allow the microphone, and talk. A pause ends your turn. The reply
-is shown as text and spoken sentence by sentence. "Let me talk over it" lets
-you interrupt (use headphones, or it hears itself).
+Type a message, or tap Voice, allow the microphone, and talk: a pause ends
+your turn. The reply streams in as text and is spoken sentence by sentence.
+Beside Voice: mute your microphone, and mute the agent (replies are then text
+only, and no speech is made for them). Settings holds "Let me talk over it",
+which lets you interrupt by speaking (use headphones, or it hears itself),
+and per-reply timings.
+
+Conversations are listed in the sidebar (a menu on phones), titled by their
+first message, and kept per user as JSON files under
+`data/conversations/`, so they survive restarts and deploys. Claude sees the
+last 30 messages of the open one.
 
 ## Running it
 
@@ -42,4 +50,6 @@ and times spoken turns end to end.
 Environment variables, read in `config.go`: `MODEL` (default
 `claude-sonnet-5-5`), `EFFORT`, `TTS_VOICE`, `TTS_SPEED` (0.7 to 1.5),
 `STT_MODEL`, `TURN_LIMIT` (turns per user per day), `USERS` or `USERS_FILE`,
-`DEEPGRAM_BASE` and `ANTHROPIC_BASE` (gateway URLs on a Sprite), `FAKE`, `TLS=self`.
+`DEEPGRAM_BASE` and `ANTHROPIC_BASE` (gateway URLs on a Sprite), `DATA_DIR`
+(session key, certificate, conversations), `FAKE` (say "search" to see a fake
+web search), `TLS=self`.

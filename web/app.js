@@ -1,60 +1,129 @@
-// The page is the microphone and the speaker. Silero VAD (vad-web) decides
-// when the user has finished speaking; the clip goes to /api/turn as a WAV,
-// and the reply streams back as NDJSON, one sentence and its audio per line.
+// The page is a chat that can also listen and speak. A message is typed, or
+// spoken: Silero VAD (vad-web) decides when the user has finished talking and
+// the clip goes to /api/turn as a WAV. Either way the reply streams back as
+// NDJSON: text as it is written, and each sentence's audio in order.
 "use strict";
 
 const VAD_BASE = "https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/";
 const ORT_BASE = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/";
 
 const $ = (id) => document.getElementById(id);
-const logEl = $("log"), statusEl = $("status"), startBtn = $("start"),
-  resetBtn = $("reset"), interruptBox = $("interrupt"), timingsEl = $("timings");
+const el = {
+  sidebar: $("sidebar"), scrim: $("scrim"), menu: $("menu"), list: $("conversations"),
+  newChat: $("new-chat"), who: $("who"), avatar: $("avatar"), title: $("title"),
+  status: $("status"), statusText: $("status-text"), scroll: $("scroll"), empty: $("empty"),
+  log: $("log"), composer: $("composer"), input: $("input"), send: $("send"),
+  voice: $("voice"), muteMic: $("mute-mic"), muteAgent: $("mute-agent"),
+  settings: $("settings"), settingsMenu: $("settings-menu"),
+  interrupt: $("interrupt"), showTimings: $("show-timings"),
+};
 
-let ctx = null;          // one AudioContext for the VAD and playback (Safari limits them)
+// ---- state ----
+
+let convId = "";          // the open conversation; "" until the first message makes one
+let conversations = [];
+let voiceOn = false, micMuted = false;
+let agentMuted = localStorage.getItem("agentMuted") === "1";
+
+let ctx = null;           // one AudioContext for the VAD and playback (Safari limits them)
 let micVad = null;
-let listening = false;
-let inflight = null;     // AbortController of the turn being answered
-let sources = [];        // playing or scheduled audio
-let playUntil = 0;       // ctx time when scheduled audio ends
+let inflight = null;      // AbortController of the turn being answered
+let sources = [];         // playing or scheduled audio
+let playUntil = 0;        // ctx time when scheduled audio ends
 let decodeChain = Promise.resolve();
 let turnId = 0;
 
-function setStatus(text, cls) {
-  statusEl.textContent = text;
-  statusEl.className = "status " + cls;
+const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+
+// ---- helpers ----
+
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", "#i-" + name);
+  svg.appendChild(use);
+  return svg;
 }
 
-function bubble(who, text) {
-  const el = document.createElement("div");
-  el.className = "bubble " + who;
-  el.textContent = text;
-  logEl.appendChild(el);
-  el.scrollIntoView({ block: "end", behavior: "smooth" });
-  return el;
+function setIcon(button, name) {
+  button.querySelector("use").setAttribute("href", "#i-" + name);
+}
+
+function make(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function nearBottom() {
+  const s = el.scroll;
+  return s.scrollHeight - s.scrollTop - s.clientHeight < 120;
+}
+
+function scrollDown(force) {
+  if (force || nearBottom()) el.scroll.scrollTop = el.scroll.scrollHeight;
+}
+
+// ---- status pill ----
+
+function setStatus(kind, text) {
+  el.status.hidden = !kind;
+  el.status.className = "status " + (kind || "");
+  el.statusText.textContent = text || "";
+}
+
+// idleStatus is what the pill says when nothing is happening.
+function idleStatus() {
+  if (inflight || speaking()) return;
+  if (!voiceOn) setStatus(null);
+  else if (micMuted) setStatus("muted", "Mic muted");
+  else setStatus("listening", "Listening");
+}
+
+// ---- audio ----
+
+function ensureAudio() {
+  // Created and resumed inside a tap or key press: iOS only lets audio play
+  // (and the mic open) from a user gesture.
+  ctx = ctx || new AudioContext();
+  if (ctx.state !== "running") ctx.resume();
 }
 
 function speaking() {
   return ctx && ctx.currentTime < playUntil;
 }
 
-// stopReply cancels the turn in flight and silences anything playing. The
-// server sees the aborted request and stops writing and synthesizing.
-function stopReply() {
-  turnId++;
-  if (inflight) { inflight.abort(); inflight = null; }
+// silence stops what is playing and drops what is queued, without stopping
+// the reply's text.
+function silence() {
+  turnAudio++;
   for (const s of sources) { try { s.stop(); } catch (_) {} }
   sources = [];
   playUntil = 0;
   decodeChain = Promise.resolve();
 }
+let turnAudio = 0;
 
-function play(b64, mime, id) {
+// stopReply cancels the turn in flight and silences anything playing. The
+// server sees the aborted request and stops writing and synthesizing.
+function stopReply() {
+  turnId++;
+  if (inflight) { inflight.abort(); inflight = null; }
+  silence();
+  updateSend();
+}
+
+function play(b64) {
+  if (agentMuted || !ctx) return;
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const gen = turnAudio;
   // Decode in order, so sentence two cannot start before sentence one.
   decodeChain = decodeChain.then(async () => {
-    if (id !== turnId) return;
+    if (gen !== turnAudio) return;
     const buf = await ctx.decodeAudioData(bytes.buffer);
-    if (id !== turnId) return;
+    if (gen !== turnAudio) return;
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.connect(ctx.destination);
@@ -64,36 +133,188 @@ function play(b64, mime, id) {
     sources.push(src);
     src.onended = () => {
       sources = sources.filter((s) => s !== src);
-      if (!speaking() && !inflight && listening) setStatus("Listening", "listening");
+      if (!speaking()) idleStatus();
     };
-    setStatus("Speaking", "speaking");
+    setStatus("speaking", "Speaking");
   }).catch((e) => console.warn("decode", e));
 }
 
-async function sendTurn(samples) {
+// ---- messages ----
+
+function showEmpty(on) {
+  el.empty.hidden = !on;
+}
+
+function addMessage(role, text) {
+  showEmpty(false);
+  const msg = make("div", "msg " + role);
+  if (role === "bot") {
+    const logo = make("span", "logo");
+    logo.appendChild(icon("wave"));
+    msg.appendChild(logo);
+  }
+  const body = make("div", "body");
+  const textEl = make("div", "text", text || "");
+  body.appendChild(textEl);
+  msg.appendChild(body);
+  el.log.appendChild(msg);
+  return { msg, body, textEl };
+}
+
+function addMeta(m, iconName, text, cls) {
+  let meta = m.body.querySelector(".meta");
+  if (!meta) { meta = make("div", "meta"); m.body.appendChild(meta); }
+  const span = make("span", cls || "");
+  if (iconName) span.appendChild(icon(iconName));
+  span.appendChild(document.createTextNode(text));
+  meta.appendChild(span);
+}
+
+function addError(text) {
+  addMessage("error", text);
+  scrollDown(true);
+}
+
+function renderConversation(c) {
+  el.log.textContent = "";
+  for (const m of c.messages || []) {
+    addMessage(m.role === "user" ? "user" : "bot", m.text);
+  }
+  showEmpty(!(c.messages || []).length);
+  scrollDown(true);
+}
+
+// ---- conversations ----
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  if (res.status === 401) { location.href = "/login"; throw new Error("signed out"); }
+  return res;
+}
+
+function group(updated) {
+  const d = new Date(updated), now = new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = (day(now) - day(d)) / 86400000;
+  if (diff < 1) return "Today";
+  if (diff < 2) return "Yesterday";
+  if (diff < 7) return "Previous 7 days";
+  if (diff < 30) return "Previous 30 days";
+  return "Older";
+}
+
+function renderList() {
+  el.list.textContent = "";
+  if (!conversations.length) {
+    el.list.appendChild(make("div", "conv-empty", "No conversations yet."));
+    return;
+  }
+  let last = "";
+  for (const c of conversations) {
+    const g = group(c.updated);
+    if (g !== last) { el.list.appendChild(make("div", "group", g)); last = g; }
+    const row = make("div", "conv" + (c.id === convId ? " active" : ""));
+    const a = make("a", "", c.title);
+    a.href = "#/c/" + c.id;
+    a.title = c.title;
+    a.addEventListener("click", (e) => { e.preventDefault(); openConversation(c.id); });
+    const del = make("button", "icon-btn del");
+    del.title = "Delete conversation";
+    del.setAttribute("aria-label", "Delete " + c.title);
+    del.appendChild(icon("trash"));
+    del.addEventListener("click", () => deleteConversation(c));
+    row.append(a, del);
+    el.list.appendChild(row);
+  }
+}
+
+async function loadList() {
+  try {
+    const res = await api("/api/conversations");
+    if (res.ok) conversations = await res.json();
+  } catch (_) {}
+  renderList();
+  const cur = conversations.find((c) => c.id === convId);
+  el.title.textContent = cur ? cur.title : "New conversation";
+  document.title = (cur ? cur.title + " · " : "") + "Voice Agent";
+}
+
+async function openConversation(id) {
+  closeDrawer();
+  if (id === convId && el.log.childElementCount) return;
+  stopReply();
+  convId = id;
+  history.replaceState(null, "", "#/c/" + id);
+  renderList();
+  el.log.textContent = "";
+  try {
+    const res = await api("/api/conversations/" + id);
+    if (!res.ok) { newConversation(); return; }
+    const c = await res.json();
+    if (convId !== id) return;
+    el.title.textContent = c.title;
+    document.title = c.title + " · Voice Agent";
+    renderConversation(c);
+  } catch (e) {
+    addError("Couldn't load that conversation.");
+  }
+}
+
+function newConversation() {
+  closeDrawer();
+  stopReply();
+  convId = "";
+  history.replaceState(null, "", location.pathname);
+  el.log.textContent = "";
+  showEmpty(true);
+  el.title.textContent = "New conversation";
+  document.title = "Voice Agent";
+  renderList();
+  el.input.focus();
+}
+
+async function deleteConversation(c) {
+  if (!confirm(`Delete "${c.title}"? This can't be undone.`)) return;
+  await api("/api/conversations/" + c.id, { method: "DELETE" });
+  if (c.id === convId) newConversation();
+  loadList();
+}
+
+// ---- a turn ----
+
+async function sendTurn(body, contentType, typed) {
+  ensureAudio();
   stopReply();
   const id = turnId;
-  const wav = vad.utils.encodeWAV(samples, 1, 16000, 1, 16);
+  const gen = turnAudio;
   const ctl = new AbortController();
   inflight = ctl;
-  setStatus("Thinking", "thinking");
-  const userBubble = bubble("user", "…");
-  let botBubble = null;
+  updateSend();
+  setStatus("thinking", "Thinking");
+
+  const user = addMessage("user", typed || "…");
+  if (!typed) addMeta(user, "mic", "Spoken");
+  const bot = addMessage("bot", "");
+  const thinking = $("tpl-thinking").content.firstElementChild.cloneNode(true);
+  bot.body.insertBefore(thinking, bot.textEl);
+  scrollDown(true);
+
+  let textEl = bot.textEl, chip = null, gotText = false;
   const sentAt = performance.now();
   let firstAudioAt = 0;
 
+  const q = new URLSearchParams({ c: convId, speak: agentMuted ? "0" : "1" });
   try {
-    const res = await fetch("/api/turn", {
+    const res = await api("/api/turn?" + q, {
       method: "POST",
       // The time zone lets "what time is it" and "weather today" mean here.
-      headers: { "Content-Type": "audio/wav", "X-Timezone": Intl.DateTimeFormat().resolvedOptions().timeZone || "" },
-      body: wav,
+      headers: { "Content-Type": contentType, "X-Timezone": timezone },
+      body,
       signal: ctl.signal,
     });
-    if (res.status === 401) { location.href = "/login"; return; }
     if (!res.ok) {
-      userBubble.remove();
-      bubble("error", res.status === 429 ? "Daily limit reached. Come back tomorrow." : "Server error " + res.status);
+      user.msg.remove(); bot.msg.remove();
+      addError(res.status === 429 ? "Daily limit reached. Come back tomorrow." : "Server error " + res.status + ".");
       return;
     }
     const reader = res.body.getReader();
@@ -111,61 +332,138 @@ async function sendTurn(samples) {
         const ev = JSON.parse(line);
         if (id !== turnId) return;
         switch (ev.type) {
+          case "conversation":
+            convId = ev.id;
+            history.replaceState(null, "", "#/c/" + ev.id);
+            if (typed) el.title.textContent = typed;
+            loadList();
+            break;
           case "transcript":
-            userBubble.textContent = ev.text;
+            user.textEl.textContent = ev.text;
             break;
           case "empty":
-            userBubble.remove();
+            user.msg.remove(); bot.msg.remove();
+            if (!el.log.childElementCount) showEmpty(true);
+            return;
+          case "searching":
+            thinking.remove();
+            textEl.textContent = textEl.textContent.trimEnd();
+            chip = make("div", "chip live");
+            chip.append(icon("search"), document.createTextNode("Searching the web"));
+            bot.body.insertBefore(chip, bot.body.querySelector(".meta"));
+            // Text after the search goes below the chip.
+            textEl = make("div", "text");
+            bot.body.insertBefore(textEl, bot.body.querySelector(".meta"));
+            setStatus("searching", "Searching");
             break;
-          case "sentence":
-            if (!botBubble) botBubble = bubble("bot", ev.text);
-            else botBubble.textContent += " " + ev.text;
-            if (ev.audio) {
-              if (!firstAudioAt) firstAudioAt = performance.now();
-              play(ev.audio, ev.mime, id);
-            }
+          case "delta": {
+            thinking.remove();
+            if (chip) { chip.classList.remove("live"); chip.lastChild.textContent = "Searched the web"; }
+            // A block starts after a search with a newline; it is not shown.
+            textEl.textContent += textEl.textContent === "" ? ev.text.replace(/^\s+/, "") : ev.text;
+            gotText = true;
+            if (!speaking()) setStatus("thinking", "Writing");
+            scrollDown();
+            break;
+          }
+          case "audio":
+            if (!firstAudioAt) firstAudioAt = performance.now();
+            if (gen === turnAudio) play(ev.audio);
             break;
           case "error":
-            bubble("error", ev.text);
+            addError(ev.text);
             break;
           case "done": {
             const t = ev.timings || {};
-            const client = firstAudioAt ? Math.round(firstAudioAt - sentAt) : "-";
-            timingsEl.textContent =
-              `stt ${t.stt} ms, first text ${t.llm_first_text ?? "-"} ms, first audio ${t.first_audio ?? "-"} ms (server), ${client} ms (here)`;
+            const sec = (ms) => (ms / 1000).toFixed(2) + " s";
+            const parts = [];
+            if (t.stt != null) parts.push("speech to text " + sec(t.stt));
+            if (t.llm_first_text != null) parts.push("first text " + sec(t.llm_first_text));
+            if (firstAudioAt) parts.push("first audio " + sec(firstAudioAt - sentAt));
+            if (parts.length) addMeta(bot, null, parts.join(" · "), "timings");
+            loadList();
             break;
           }
         }
       }
     }
   } catch (e) {
-    if (e.name !== "AbortError") bubble("error", "Connection lost: " + e.message);
+    if (e.name !== "AbortError") addError("Connection lost: " + e.message);
   } finally {
+    thinking.remove();
+    for (const t of bot.body.querySelectorAll(".text")) t.textContent = t.textContent.replace(/\n+$/, "");
+    if (id !== turnId) {
+      // Interrupted: what was written stays on screen, marked, but is not
+      // saved, so it will not come back when the conversation is reopened.
+      if (!gotText) bot.msg.remove();
+      else addMeta(bot, null, "Stopped");
+      if (user.textEl.textContent === "…") user.msg.remove();
+    }
     if (inflight === ctl) inflight = null;
-    if (id === turnId && !speaking() && listening) setStatus("Listening", "listening");
+    updateSend();
+    if (id === turnId && !speaking()) idleStatus();
   }
 }
 
-async function start() {
+// ---- composer ----
+
+function autosize() {
+  el.input.style.height = "auto";
+  el.input.style.height = Math.min(el.input.scrollHeight, 200) + "px";
+}
+
+function updateSend() {
+  const busy = !!inflight;
+  setIcon(el.send, busy ? "stop" : "send");
+  el.send.setAttribute("aria-label", busy ? "Stop" : "Send");
+  el.send.title = busy ? "Stop the reply" : "Send";
+  el.send.disabled = !busy && !el.input.value.trim();
+}
+
+function submitText() {
+  const text = el.input.value.trim();
+  if (!text) return;
+  el.input.value = "";
+  autosize();
+  sendTurn(text, "text/plain; charset=utf-8", text);
+}
+
+el.composer.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (inflight) { stopReply(); idleStatus(); return; }
+  submitText();
+});
+el.input.addEventListener("input", () => { autosize(); updateSend(); });
+el.input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    submitText();
+  }
+});
+for (const b of document.querySelectorAll(".suggestion")) {
+  b.addEventListener("click", () => sendTurn(b.textContent, "text/plain; charset=utf-8", b.textContent));
+}
+
+// ---- voice ----
+
+async function startVoice() {
   // Browsers hide the microphone API on plain http (except localhost).
   if (!window.isSecureContext || !navigator.mediaDevices) {
-    setStatus("The microphone needs HTTPS. Open this page over https:// (or on localhost).", "error");
+    addError("The microphone needs HTTPS. Open this page over https:// (or on localhost).");
     return;
   }
-  startBtn.disabled = true;
-  setStatus("Starting the microphone…", "thinking");
+  if (!window.vad) { addError("The voice library has not loaded yet. Try again in a moment."); return; }
+  el.voice.classList.add("busy");
+  setStatus("thinking", "Starting the mic");
   try {
-    // Created inside the tap: iOS only lets audio play and the mic open
-    // from a user gesture.
-    ctx = ctx || new AudioContext();
-    await ctx.resume();
+    ensureAudio();
     micVad = await vad.MicVAD.new({
       model: "v5",
       baseAssetPath: VAD_BASE,
       onnxWASMBasePath: ORT_BASE,
       audioContext: ctx,
-      // Echo cancellation keeps the reply out of the mic when it can; the
-      // "talk over it" switch below covers what it misses.
+      // Echo cancellation keeps the reply out of the mic when it can; "talk
+      // over it" in settings covers what it misses.
       getStream: () => navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       }),
@@ -177,48 +475,126 @@ async function start() {
       preSpeechPadMs: 300,
       minSpeechMs: 250,
       onSpeechRealStart: () => {
+        if (micMuted) return;
         if (speaking() || inflight) {
-          if (!interruptBox.checked) return;
+          if (!el.interrupt.checked) return;
           stopReply();
         }
-        setStatus("Hearing you", "hearing");
+        setStatus("hearing", "Hearing you");
       },
       onSpeechEnd: (samples) => {
+        if (micMuted) return;
         // Without "talk over it", speech during a reply is most likely the
         // reply itself coming back through the mic (the echo loop).
-        if ((speaking() || inflight) && !interruptBox.checked) return;
-        sendTurn(samples);
+        if ((speaking() || inflight) && !el.interrupt.checked) return;
+        sendTurn(vad.utils.encodeWAV(samples, 1, 16000, 1, 16), "audio/wav");
       },
-      onVADMisfire: () => {
-        if (!speaking() && !inflight) setStatus("Listening", "listening");
-      },
+      onVADMisfire: () => idleStatus(),
     });
     micVad.start();
-    listening = true;
-    setStatus("Listening", "listening");
-    startBtn.textContent = "Stop";
+    voiceOn = true;
+    micMuted = false;
   } catch (e) {
     console.error(e);
-    setStatus("Microphone failed: " + e.message, "error");
+    addError("Microphone failed: " + e.message);
+    micVad = null;
   } finally {
-    startBtn.disabled = false;
+    el.voice.classList.remove("busy");
+    renderVoice();
+    idleStatus();
   }
 }
 
-async function stop() {
-  stopReply();
-  listening = false;
-  if (micVad) { await micVad.destroy(); micVad = null; }
-  startBtn.textContent = "Start";
-  setStatus("Stopped. Tap Start to talk again.", "idle");
+async function stopVoice() {
+  voiceOn = false;
+  micMuted = false;
+  if (micVad) { const v = micVad; micVad = null; await v.destroy(); }
+  renderVoice();
+  idleStatus();
 }
 
-startBtn.addEventListener("click", () => (listening ? stop() : start()));
-resetBtn.addEventListener("click", async () => {
-  stopReply();
-  await fetch("/api/reset", { method: "POST" });
-  logEl.textContent = "";
-  timingsEl.textContent = "";
+function toggleMicMute() {
+  if (!micVad) return;
+  micMuted = !micMuted;
+  // pause() stops the VAD hearing anything; the stream stays open so
+  // unmuting is instant.
+  if (micMuted) micVad.pause(); else micVad.start();
+  renderVoice();
+  idleStatus();
+}
+
+function toggleAgentMute() {
+  agentMuted = !agentMuted;
+  localStorage.setItem("agentMuted", agentMuted ? "1" : "0");
+  if (agentMuted) silence();
+  renderVoice();
+  idleStatus();
+}
+
+function renderVoice() {
+  el.voice.setAttribute("aria-pressed", String(voiceOn));
+  el.voice.querySelector("span").textContent = voiceOn ? "Voice on" : "Voice";
+  el.voice.title = voiceOn ? "Turn off the microphone" : "Talk instead of typing";
+  el.muteMic.hidden = !voiceOn;
+  el.muteMic.setAttribute("aria-pressed", String(micMuted));
+  setIcon(el.muteMic, micMuted ? "mic-off" : "mic");
+  el.muteMic.title = micMuted ? "Unmute my microphone" : "Mute my microphone";
+  el.muteAgent.setAttribute("aria-pressed", String(agentMuted));
+  setIcon(el.muteAgent, agentMuted ? "speaker-off" : "speaker");
+  el.muteAgent.title = agentMuted ? "Unmute the agent (replies are spoken)" : "Mute the agent (replies are text only)";
+  el.input.placeholder = voiceOn ? (micMuted ? "Mic muted. Type a message" : "Listening. Talk, or type a message") : "Message Voice Agent";
+}
+
+el.voice.addEventListener("click", () => (voiceOn ? stopVoice() : startVoice()));
+el.muteMic.addEventListener("click", toggleMicMute);
+el.muteAgent.addEventListener("click", toggleAgentMute);
+
+// ---- settings, drawer ----
+
+function toggleSettings(open) {
+  const on = open ?? el.settingsMenu.hidden;
+  el.settingsMenu.hidden = !on;
+  el.settings.setAttribute("aria-expanded", String(on));
+}
+el.settings.addEventListener("click", (e) => { e.stopPropagation(); toggleSettings(); });
+el.settingsMenu.addEventListener("click", (e) => e.stopPropagation());
+document.addEventListener("click", () => toggleSettings(false));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { toggleSettings(false); closeDrawer(); } });
+
+function bindSwitch(box, key, apply) {
+  box.checked = localStorage.getItem(key) === "1";
+  apply && apply(box.checked);
+  box.addEventListener("change", () => { localStorage.setItem(key, box.checked ? "1" : "0"); apply && apply(box.checked); });
+}
+bindSwitch(el.interrupt, "interrupt");
+bindSwitch(el.showTimings, "showTimings", (on) => document.body.classList.toggle("timings-on", on));
+
+function closeDrawer() {
+  document.body.classList.remove("drawer-open");
+  el.scrim.hidden = true;
+  el.menu.setAttribute("aria-expanded", "false");
+}
+el.menu.addEventListener("click", () => {
+  document.body.classList.add("drawer-open");
+  el.scrim.hidden = false;
+  el.menu.setAttribute("aria-expanded", "true");
 });
-interruptBox.checked = localStorage.getItem("interrupt") === "1";
-interruptBox.addEventListener("change", () => localStorage.setItem("interrupt", interruptBox.checked ? "1" : "0"));
+el.scrim.addEventListener("click", closeDrawer);
+el.newChat.addEventListener("click", newConversation);
+
+// ---- start ----
+
+(async function init() {
+  renderVoice();
+  updateSend();
+  try {
+    const me = await (await api("/api/me")).json();
+    el.who.textContent = me.name;
+    el.avatar.textContent = (me.name || "?").slice(0, 1);
+  } catch (_) {}
+  const m = location.hash.match(/^#\/c\/([0-9a-f]{16})$/);
+  await loadList();
+  if (m && conversations.some((c) => c.id === m[1])) openConversation(m[1]);
+  else showEmpty(true);
+  if (matchMedia("(min-width: 821px)").matches) el.input.focus();
+})();
