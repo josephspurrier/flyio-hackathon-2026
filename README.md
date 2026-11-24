@@ -38,6 +38,18 @@ first message, and kept per user as JSON files under
 `data/conversations/`, so they survive restarts and deploys. Claude sees the
 last 30 messages of the open one.
 
+Memory: tell it something about yourself ("I live in Denver", "remember that
+my sister is Ann") and it saves a short fact with its `remember` tool, shown
+as a "Remembered" chip under the reply; ask it to forget and it uses `forget`.
+Every fact goes into the system prompt of each turn (after the cache
+breakpoint), so recalling costs nothing; only saving adds a short second
+round, after the reply is already written and spoken. The Memory panel in the
+sidebar lists the facts, adds one by hand, deletes one, or forgets everything
+(`GET`, `POST`, `DELETE /api/memory`, `DELETE /api/memory/{id}`). Memory is
+per user, at most 100 facts of 200 characters, in
+`data/memory/<user hash>.json` (the same hash names the user's conversations
+folder). Say "remember that ..." in fake mode to see it.
+
 ## Running it
 
 ```bash
@@ -59,5 +71,5 @@ Environment variables, read in `config.go`: `MODEL` (default
 `claude-sonnet-5-5`), `EFFORT`, `TTS_VOICE`, `TTS_SPEED` (0.7 to 1.5),
 `STT_MODEL`, `TURN_LIMIT` (turns per user per day), `USERS` or `USERS_FILE`,
 `DEEPGRAM_BASE` and `ANTHROPIC_BASE` (gateway URLs on a Sprite), `DATA_DIR`
-(session key, certificate, conversations), `FAKE` (say "search" to see a fake
+(session key, certificate, conversations, memory), `FAKE` (say "search" to see a fake
 web search), `TLS=self`.

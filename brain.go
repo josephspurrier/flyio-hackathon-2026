@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -20,19 +21,53 @@ How to reply:
 
 Web search:
 - You can search the web. Search for anything current or that changes: news, weather, prices, scores, schedules, the latest version or release of something, and anything after your training. Do not search for what you already know well.
-- A search takes a few seconds of silence, so right before searching, say a few words such as "Let me check." Say them only when a search follows: if you need something first, such as the user's city for the weather, just ask. Then give the answer first, in plain words, and name a source only when it matters. Never read out a web address.`
+- A search takes a few seconds of silence, so right before searching, say a few words such as "Let me check." Say them only when a search follows: if you need something first, such as the user's city for the weather, just ask. Then give the answer first, in plain words, and name a source only when it matters. Never read out a web address.
+
+Memory:
+- You remember facts about the user across conversations; they are listed at the end of these instructions. Use them naturally, without reciting them, unless the user asks what you remember.
+- When the user tells you something worth knowing next time (their name, where they live, family, work, likes and dislikes, plans), or asks you to remember something, save it with the remember tool. Do not save passing questions, one-off requests, or what is already remembered.
+- When the user asks you to forget something, or a remembered fact has changed, use forget with its id (and remember the new fact if there is one).
+- Saving takes a moment, so write your short reply first ("Got it, I'll remember that."), then use the tool, and add nothing after it.
+- The user can see and edit everything you remember in the Memory panel of this app.`
+
+// memoryToolDefs are the client tools for memory. They run here, in
+// memoryTools, against the user's memory file.
+var memoryToolDefs = []anthropic.ToolUnionParam{
+	{OfTool: &anthropic.ToolParam{
+		Name: "remember",
+		Description: anthropic.String("Save one lasting fact about the user, so you know it in future conversations. " +
+			"Write it as a short third-person fact, such as \"Lives in Denver.\" or \"Has a dog named Biscuit.\". " +
+			"Not for passing questions, one-off requests, or facts already remembered."),
+		InputSchema: anthropic.ToolInputSchemaParam{
+			Properties: map[string]any{"fact": map[string]any{"type": "string", "description": "The fact, under 200 characters."}},
+			Required:   []string{"fact"},
+		},
+	}},
+	{OfTool: &anthropic.ToolParam{
+		Name: "forget",
+		Description: anthropic.String("Forget one remembered fact, by its id from the memory list in your instructions. " +
+			"Use when the user asks you to forget it, or when it has changed."),
+		InputSchema: anthropic.ToolInputSchemaParam{
+			Properties: map[string]any{"id": map[string]any{"type": "string"}},
+			Required:   []string{"id"},
+		},
+	}},
+}
 
 type brain interface {
 	// Reply streams the reply to history as pieces on out, then closes out.
 	// It returns the whole reply. tz is the user's IANA time zone, or "".
-	Reply(ctx context.Context, history []anthropic.MessageParam, tz string, out chan<- piece) (string, error)
+	// mem is the user's memory: shown to the model, and changed by its tools.
+	Reply(ctx context.Context, history []anthropic.MessageParam, tz string, mem memoryTools, out chan<- piece) (string, error)
 }
 
-// piece is a bit of a streamed reply: text, or the news that a web search
-// has started (so the page can say so while it runs).
+// piece is a bit of a streamed reply: text, the news that a web search has
+// started (so the page can say so while it runs), or a memory saved or
+// forgotten ("Remembered: Lives in Denver.").
 type piece struct {
 	Text      string
 	Searching bool
+	Memory    string
 }
 
 func newBrain(cfg config) brain {
@@ -56,7 +91,7 @@ type claude struct {
 	client anthropic.Client
 }
 
-func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, tz string, out chan<- piece) (string, error) {
+func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, tz string, mem memoryTools, out chan<- piece) (string, error) {
 	defer close(out)
 	// Anthropic's own web search runs inside this one request: no tool loop
 	// here. Measured on the Sprite with Sonnet (search_ab.py, 10 questions),
@@ -70,22 +105,15 @@ func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, tz
 	} else {
 		search.UserLocation = anthropic.UserLocationParam{Timezone: anthropic.String(tz)}
 	}
-	stream := c.client.Messages.NewStreaming(ctx, anthropic.MessageNewParams{
-		Model:     anthropic.Model(c.cfg.Model),
-		MaxTokens: 2048,
-		System: []anthropic.TextBlockParam{{
-			Text:         systemPrompt,
-			CacheControl: anthropic.NewCacheControlEphemeralParam(),
-		}, {
-			// After the cache breakpoint, so the cached prompt stays the same.
-			Text: "It is now " + time.Now().In(loc).Format("Monday, January 2, 2006, 3:04 PM") + " where the user is (" + loc.String() + ").",
-		}},
-		OutputConfig: anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(c.cfg.Effort)},
-		Tools:        []anthropic.ToolUnionParam{{OfWebSearchTool20250305: search}},
-		Messages:     history,
-	})
+	known, err := mem.store.list(mem.user)
+	if err != nil {
+		return "", err
+	}
+	tools := append([]anthropic.ToolUnionParam{{OfWebSearchTool20250305: search}}, memoryToolDefs...)
+	// A copy, so tool rounds do not write into the caller's slice.
+	msgs := append([]anthropic.MessageParam(nil), history...)
 	var full strings.Builder
-	prev := "" // the type of the last block started
+	prev := "" // the type of the last block started, across rounds
 	put := func(p piece) bool {
 		select {
 		case out <- p:
@@ -95,41 +123,111 @@ func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, tz
 		}
 	}
 	emit := func(t string) bool { full.WriteString(t); return put(piece{Text: t}) }
-	for stream.Next() {
-		switch ev := stream.Current().AsAny().(type) {
-		case anthropic.ContentBlockStartEvent:
-			// The search starting, and the answer after it, end the text so
-			// far with a newline. Without it "Let me check." has nothing
-			// after its period until the search is over, so the sentence
-			// cutter holds it back and the wait is silent; and the answer
-			// would run on ("check.It's"). Text after text gets nothing:
-			// an answer with citations arrives as many text blocks, split
-			// wherever a cited passage starts or ends, often mid-sentence
-			// (a newline there put ", with temperatures" on its own line).
-			typ := string(ev.ContentBlock.Type)
-			if (typ != "text" || prev != "text") && full.Len() > 0 &&
-				!strings.HasSuffix(full.String(), "\n") && !emit("\n") {
-				return full.String(), ctx.Err()
+	// Usually one round. A memory tool call made after the reply was written
+	// ends the turn once the tools have run: measured on Sonnet, a second
+	// round only added "Saved." (spoken) or repeated the same remember call,
+	// costing up to 3 s. Only a call made before any text gets a second
+	// round, to write the reply.
+	for round := 0; round < 3; round++ {
+		stream := c.client.Messages.NewStreaming(ctx, anthropic.MessageNewParams{
+			Model:     anthropic.Model(c.cfg.Model),
+			MaxTokens: 2048,
+			System: []anthropic.TextBlockParam{{
+				Text:         systemPrompt,
+				CacheControl: anthropic.NewCacheControlEphemeralParam(),
+			}, {
+				// After the cache breakpoint, so the cached prompt stays the same.
+				Text: "It is now " + time.Now().In(loc).Format("Monday, January 2, 2006, 3:04 PM") +
+					" where the user is (" + loc.String() + ").\n\n" + memoryPrompt(known),
+			}},
+			OutputConfig: anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(c.cfg.Effort)},
+			Tools:        tools,
+			Messages:     msgs,
+		})
+		var msg anthropic.Message
+		for stream.Next() {
+			ev := stream.Current()
+			if err := msg.Accumulate(ev); err != nil {
+				return strings.TrimSpace(full.String()), err
 			}
-			prev = typ
-			if ev.ContentBlock.Type == "server_tool_use" && !put(piece{Searching: true}) {
-				return full.String(), ctx.Err()
-			}
-		case anthropic.ContentBlockDeltaEvent:
-			if d, ok := ev.Delta.AsAny().(anthropic.TextDelta); ok && !emit(d.Text) {
-				return full.String(), ctx.Err()
+			switch ev := ev.AsAny().(type) {
+			case anthropic.ContentBlockStartEvent:
+				// The search starting, and the answer after it, end the text
+				// so far with a newline. Without it "Let me check." has
+				// nothing after its period until the search is over, so the
+				// sentence cutter holds it back and the wait is silent; and
+				// the answer would run on ("check.It's"). Text after text
+				// gets nothing: an answer with citations arrives as many
+				// text blocks, split wherever a cited passage starts or
+				// ends, often mid-sentence (a newline there put ", with
+				// temperatures" on its own line).
+				typ := string(ev.ContentBlock.Type)
+				if (typ != "text" || prev != "text") && full.Len() > 0 &&
+					!strings.HasSuffix(full.String(), "\n") && !emit("\n") {
+					return full.String(), ctx.Err()
+				}
+				prev = typ
+				if ev.ContentBlock.Type == "server_tool_use" && !put(piece{Searching: true}) {
+					return full.String(), ctx.Err()
+				}
+			case anthropic.ContentBlockDeltaEvent:
+				if d, ok := ev.Delta.AsAny().(anthropic.TextDelta); ok && !emit(d.Text) {
+					return full.String(), ctx.Err()
+				}
 			}
 		}
+		if err := stream.Err(); err != nil {
+			return strings.TrimSpace(full.String()), err
+		}
+		if msg.StopReason != anthropic.StopReasonToolUse {
+			break
+		}
+		msgs = append(msgs, msg.ToParam())
+		var results []anthropic.ContentBlockParamUnion
+		for _, block := range msg.Content {
+			tu, ok := block.AsAny().(anthropic.ToolUseBlock)
+			if !ok {
+				continue
+			}
+			var in struct{ Fact, ID string }
+			json.Unmarshal([]byte(tu.JSON.Input.Raw()), &in)
+			var (
+				result string
+				x      memo
+				err    error
+				shown  string
+			)
+			switch tu.Name {
+			case "remember":
+				result, x, err = mem.remember(in.Fact)
+				shown = "Remembered: " + x.Text
+			case "forget":
+				result, x, err = mem.forget(in.ID)
+				shown = "Forgot: " + x.Text
+			default:
+				result, err = "No such tool.", errNotFound
+			}
+			if err == nil && x.ID != "" && !put(piece{Memory: shown}) {
+				return full.String(), ctx.Err()
+			}
+			results = append(results, anthropic.NewToolResultBlock(tu.ID, result, err != nil))
+		}
+		if strings.TrimSpace(full.String()) != "" {
+			break
+		}
+		known, _ = mem.store.list(mem.user)
+		msgs = append(msgs, anthropic.NewUserMessage(results...))
 	}
-	// History keeps only the spoken text, not the search results: they are
-	// about 14k tokens, and carrying them would slow every later turn.
-	return strings.TrimSpace(full.String()), stream.Err()
+	// History keeps only the spoken text, not the search results or tool
+	// calls: search results are about 14k tokens, and carrying them would
+	// slow every later turn.
+	return strings.TrimSpace(full.String()), nil
 }
 
 // fakeBrain answers without a network, a word at a time like a stream.
 type fakeBrain struct{}
 
-func (fakeBrain) Reply(ctx context.Context, history []anthropic.MessageParam, tz string, out chan<- piece) (string, error) {
+func (fakeBrain) Reply(ctx context.Context, history []anthropic.MessageParam, tz string, mem memoryTools, out chan<- piece) (string, error) {
 	defer close(out)
 	reply := "Got it. This is a fake reply, so you can test the page without any keys. Turn off fake mode to talk to Claude."
 	// Say "search" to see how the page shows a web search.
@@ -144,6 +242,14 @@ func (fakeBrain) Reply(ctx context.Context, history []anthropic.MessageParam, tz
 		case <-ctx.Done():
 			return false
 		}
+	}
+	// Say "remember that ..." to see a memory saved.
+	if i := strings.Index(last, "remember that "); i >= 0 {
+		send(piece{Text: "Got it, I'll remember that."})
+		if _, x, err := mem.remember(strings.TrimSpace(last[i+len("remember that "):])); err == nil {
+			send(piece{Memory: "Remembered: " + x.Text})
+		}
+		return "Got it, I'll remember that.", nil
 	}
 	if strings.Contains(last, "search") {
 		send(piece{Text: "Let me check.\n"})

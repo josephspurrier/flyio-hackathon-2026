@@ -27,6 +27,7 @@ type app struct {
 	tts   synthesizer
 	brain brain
 	store *store
+	mem   *memories
 }
 
 var loginTmpl = template.Must(template.ParseFS(webFS, "web/login.html"))
@@ -56,6 +57,10 @@ func (a *app) routes() http.Handler {
 	mux.Handle("DELETE /api/conversations/{id}", a.api(a.deleteConversation))
 	mux.Handle("POST /api/turn", a.api(a.turn))
 	mux.Handle("POST /api/speak", a.api(a.speak))
+	mux.Handle("GET /api/memory", a.api(a.listMemory))
+	mux.Handle("POST /api/memory", a.api(a.addMemory))
+	mux.Handle("DELETE /api/memory", a.api(a.clearMemory))
+	mux.Handle("DELETE /api/memory/{id}", a.api(a.deleteMemory))
 	return securityHeaders(mux)
 }
 
@@ -230,6 +235,52 @@ func (a *app) deleteConversation(w http.ResponseWriter, r *http.Request, user st
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (a *app) listMemory(w http.ResponseWriter, r *http.Request, user string) {
+	ms, err := a.mem.list(user)
+	if err != nil {
+		http.Error(w, "could not read memory", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, ms)
+}
+
+// addMemory saves a fact typed in the Memory panel (a text/plain body).
+func (a *app) addMemory(w http.ResponseWriter, r *http.Request, user string) {
+	b, err := io.ReadAll(io.LimitReader(r.Body, 4*maxMemoLen))
+	if err != nil {
+		http.Error(w, "bad body", http.StatusBadRequest)
+		return
+	}
+	x, err := a.mem.add(user, string(b))
+	if errors.Is(err, errDuplicate) {
+		err = nil
+	}
+	switch {
+	case errors.Is(err, errMemoryFull):
+		http.Error(w, "Memory is full. Remove something first.", http.StatusConflict)
+	case err != nil:
+		http.Error(w, "Could not save that.", http.StatusBadRequest)
+	default:
+		writeJSON(w, x)
+	}
+}
+
+func (a *app) deleteMemory(w http.ResponseWriter, r *http.Request, user string) {
+	if _, err := a.mem.remove(user, r.PathValue("id")); err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *app) clearMemory(w http.ResponseWriter, r *http.Request, user string) {
+	if err := a.mem.clear(user); err != nil {
+		http.Error(w, "could not clear memory", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // event is one line of the turn's NDJSON response.
 type event struct {
 	Type    string         `json:"type"`
@@ -250,6 +301,7 @@ const maxTyped = 8000
 //	transcript {text}   what was heard, for a spoken turn
 //	delta {text}        reply text as it is written
 //	searching           a web search started
+//	memory {text}       a fact was saved or forgotten ("Remembered: ...")
 //	audio {audio,mime}  each sentence's speech, in order (unless ?speak=0)
 //	done {timings}
 //
@@ -357,6 +409,10 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 				shown <- event{Type: "searching"}
 				continue
 			}
+			if d.Memory != "" {
+				shown <- event{Type: "memory", Text: d.Memory}
+				continue
+			}
 			if first {
 				timings["llm_first_text"] = ms(time.Now())
 				first = false
@@ -374,7 +430,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 		}
 	}()
 	go func() {
-		text, err := a.brain.Reply(ctx, history, r.Header.Get("X-Timezone"), deltas)
+		text, err := a.brain.Reply(ctx, history, r.Header.Get("X-Timezone"), memoryTools{user, a.mem}, deltas)
 		replied <- replyResult{text, err}
 	}()
 

@@ -61,6 +61,10 @@ body.app { display: flex; height: 100dvh; overflow: hidden; }
   border: 1px solid var(--line); border-radius: 10px; background: var(--raised); font-weight: 550;
   box-shadow: 0 1px 1px rgba(0,0,0,.03); }
 .new-chat:hover { background: var(--hover); }
+.side-link { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 6px; padding: 8px 12px;
+  border: 0; border-radius: 10px; background: none; color: var(--fg-2); font-size: 14px; text-align: left; }
+.side-link:hover { background: var(--hover); }
+.side-link .count { margin-left: auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .conversations { flex: 1; overflow-y: auto; margin: 14px -4px 8px; padding: 0 4px; }
 .group { font-size: 12px; font-weight: 600; color: var(--muted); padding: 12px 10px 4px;
   text-transform: uppercase; letter-spacing: .04em; }
@@ -243,3 +247,29 @@ body.login input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 50%
 body.login button { margin-top: 6px; padding: 11px; border: 0; border-radius: 10px; background: var(--accent);
   color: var(--accent-fg); font-weight: 600; }
 body.login button:hover { background: color-mix(in srgb, var(--accent) 88%, #000); }
+
+/* Memory panel */
+.sheet { width: min(560px, calc(100vw - 24px)); max-height: min(80dvh, 720px); padding: 0; border: 1px solid var(--line);
+  border-radius: 16px; background: var(--raised); color: var(--fg); box-shadow: var(--shadow); }
+.sheet[open] { display: flex; flex-direction: column; }
+.sheet::backdrop { background: rgba(10, 10, 15, .45); }
+.sheet header { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 0 20px; }
+.sheet h2 { margin: 0; font-size: 17px; }
+.sheet .hint { margin: 6px 20px 12px; font-size: 13px; color: var(--muted); }
+.sheet footer { display: flex; justify-content: flex-end; padding: 12px 20px 16px; border-top: 1px solid var(--line); }
+.memory-add { display: flex; gap: 8px; padding: 0 20px 12px; }
+.memory-add input { flex: 1; min-width: 0; font: inherit; color: inherit; padding: 8px 12px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--bg); }
+.btn { font-size: 14px; font-weight: 550; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--raised); }
+.btn:hover { background: var(--hover); }
+.memory-add .btn { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
+.btn.danger { color: var(--err); }
+.memory-error { margin: 0 20px 10px; font-size: 13px; color: var(--err); }
+.memory-list { list-style: none; margin: 0; padding: 0 12px 8px; overflow-y: auto; flex: 1; }
+.memory-list li { display: flex; align-items: flex-start; gap: 10px; padding: 8px; border-radius: 10px; }
+.memory-list li:hover { background: var(--hover); }
+.memory-list .fact { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.memory-list time { display: block; font-size: 12px; color: var(--muted); }
+.memory-list .icon-btn { width: 28px; height: 28px; color: var(--muted); }
+.memory-empty { margin: 4px 20px 16px; color: var(--muted); font-size: 14px; }
+.chip.memory { cursor: pointer; }

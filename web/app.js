@@ -17,6 +17,9 @@ const el = {
   settings: $("settings"), settingsMenu: $("settings-menu"),
   interrupt: $("interrupt"), showTimings: $("show-timings"),
   speed: $("speed"), speedOut: $("speed-out"), voicePick: $("voice-pick"),
+  memory: $("memory"), openMemory: $("open-memory"), memoryCount: $("memory-count"),
+  memoryList: $("memory-list"), memoryEmpty: $("memory-empty"), memoryAdd: $("memory-add"),
+  memoryInput: $("memory-input"), memoryError: $("memory-error"),
 };
 
 // ---- state ----
@@ -464,6 +467,17 @@ async function sendTurn(body, contentType, typed) {
             bot.body.insertBefore(textEl, bot.body.querySelector(".meta"));
             setStatus("searching", "Searching");
             break;
+          case "memory": {
+            // Saved or forgotten by the agent. Click it to see the list.
+            const m = make("button", "chip memory");
+            m.type = "button";
+            m.title = "Open Memory";
+            m.append(icon("memory"), document.createTextNode(ev.text));
+            m.addEventListener("click", openMemory);
+            bot.body.insertBefore(m, bot.body.querySelector(".meta"));
+            loadMemory();
+            break;
+          }
           case "delta": {
             thinking.remove();
             if (chip) { chip.classList.remove("live"); chip.lastChild.textContent = "Searched the web"; }
@@ -732,6 +746,61 @@ el.menu.addEventListener("click", () => {
 el.scrim.addEventListener("click", closeDrawer);
 el.newChat.addEventListener("click", newConversation);
 
+// ---- memory ----
+
+async function loadMemory() {
+  let ms = [];
+  try { ms = await (await api("/api/memory")).json(); } catch (_) { return; }
+  el.memoryCount.textContent = ms.length ? String(ms.length) : "";
+  el.memoryList.replaceChildren();
+  // Newest first.
+  for (const m of ms.slice().reverse()) {
+    const li = make("li");
+    const fact = make("div", "fact", m.text);
+    const when = make("time", "", new Date(m.created).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }));
+    fact.append(when);
+    const del = make("button", "icon-btn");
+    del.type = "button";
+    del.title = "Forget this";
+    del.setAttribute("aria-label", "Forget: " + m.text);
+    del.append(icon("trash"));
+    del.addEventListener("click", async () => {
+      await api("/api/memory/" + encodeURIComponent(m.id), { method: "DELETE" });
+      loadMemory();
+    });
+    li.append(fact, del);
+    el.memoryList.append(li);
+  }
+  el.memoryEmpty.hidden = ms.length > 0;
+}
+
+function openMemory() {
+  closeDrawer();
+  el.memoryError.hidden = true;
+  loadMemory();
+  el.memory.showModal();
+}
+
+el.openMemory.addEventListener("click", openMemory);
+$("memory-close").addEventListener("click", () => el.memory.close());
+// A click on the backdrop (outside the panel) closes it.
+el.memory.addEventListener("click", (e) => { if (e.target === el.memory) el.memory.close(); });
+el.memoryAdd.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = el.memoryInput.value.trim();
+  if (!text) return;
+  const res = await api("/api/memory", { method: "POST", headers: { "Content-Type": "text/plain" }, body: text });
+  el.memoryError.hidden = res.ok;
+  if (!res.ok) { el.memoryError.textContent = (await res.text()).trim(); return; }
+  el.memoryInput.value = "";
+  loadMemory();
+});
+$("memory-clear").addEventListener("click", async () => {
+  if (!confirm("Forget everything I remember about you?")) return;
+  await api("/api/memory", { method: "DELETE" });
+  loadMemory();
+});
+
 // ---- start ----
 
 (async function init() {
@@ -746,6 +815,7 @@ el.newChat.addEventListener("click", newConversation);
   } catch (_) {}
   const m = location.hash.match(/^#\/c\/([0-9a-f]{16})$/);
   await loadList();
+  loadMemory();
   if (m && conversations.some((c) => c.id === m[1])) openConversation(m[1]);
   else showEmpty(true);
   if (matchMedia("(min-width: 821px)").matches) el.input.focus();
