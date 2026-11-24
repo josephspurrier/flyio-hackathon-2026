@@ -66,8 +66,9 @@ func (d *deepgram) do(ctx context.Context, path string, q url.Values, ctype stri
 
 func (d *deepgram) Transcribe(ctx context.Context, wav []byte) (string, error) {
 	// No smart_format: its punctuation and number formatting only help a human
-	// reader, and measured through the gateway it made transcription slower
-	// and far more erratic (0.16 to 1.16 s against 0.17 to 0.51 s without).
+	// reader. Measured on the Sprite through the gateway (stt_ab.py, 40 calls
+	// per arm, interleaved), it costs about 110 ms at the median: p50 454 ms
+	// with it, 343 ms without; p90 1033 against 835.
 	q := url.Values{"model": {d.cfg.STTModel}, "language": {"en"}}
 	b, _, err := d.do(ctx, "/v1/listen", q, "audio/wav", wav)
 	if err != nil {

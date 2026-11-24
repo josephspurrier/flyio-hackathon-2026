@@ -52,7 +52,11 @@ func (s *sentences) push(delta string) []string {
 	}
 	rest := text[start:]
 	if s.sent == 0 && len(out) == 0 {
-		if cut := firstClause(rest); cut > 0 {
+		cut := firstClause(rest)
+		if cut == 0 {
+			cut = firstPhrase(rest)
+		}
+		if cut > 0 {
 			out = append(out, strings.TrimSpace(rest[:cut]))
 			rest = rest[cut:]
 		}
@@ -77,6 +81,54 @@ func firstClause(text string) int {
 	return 0
 }
 
+// Without a comma, a long opening sentence ("Try a simple garlic chicken
+// stir-fry with whatever vegetables you have on hand.") would be silent until
+// its last word. firstPhrase cuts it before a joining word ("with", "and",
+// "because") once phraseMinWords words are in, so the cut falls where a
+// speaker could pause; with no joining word it cuts after phraseMaxWords.
+const (
+	phraseMinWords = 5
+	phraseMaxWords = 10
+)
+
+var joiningWords = map[string]bool{
+	"with": true, "and": true, "but": true, "or": true, "so": true, "because": true,
+	"which": true, "while": true, "since": true, "until": true, "unless": true,
+	"if": true, "when": true, "where": true, "though": true, "although": true,
+	"for": true, "from": true, "about": true, "like": true, "then": true,
+}
+
+// firstPhrase returns where to cut text before a joining word, or after
+// phraseMaxWords words, counting only words already followed by a space (the
+// last one may still be growing), or 0.
+func firstPhrase(text string) int {
+	words := 0
+	for i := 0; i < len(text); i++ {
+		if text[i] != ' ' || i == 0 || text[i-1] == ' ' {
+			continue
+		}
+		words++ // a word ends at i
+		if words == phraseMaxWords {
+			return i
+		}
+		if words < phraseMinWords {
+			continue
+		}
+		// Peek at the next word, only once it is complete.
+		j := i + 1
+		for j < len(text) && text[j] != ' ' {
+			j++
+		}
+		if j == len(text) {
+			return 0
+		}
+		if joiningWords[strings.ToLower(text[i+1:j])] {
+			return i
+		}
+	}
+	return 0
+}
+
 // flush returns whatever is left once the reply is complete.
 func (s *sentences) flush() string {
 	t := strings.TrimSpace(s.buf.String())
@@ -86,5 +138,10 @@ func (s *sentences) flush() string {
 
 func endsWithAbbreviation(s string) bool {
 	i := strings.LastIndexFunc(s, unicode.IsSpace)
-	return abbreviations[strings.ToLower(s[i+1:])]
+	w := s[i+1:]
+	// A lone capital is an initial ("Ursula K. Le Guin"), not an ending.
+	if len(w) == 2 && w[0] >= 'A' && w[0] <= 'Z' {
+		return true
+	}
+	return abbreviations[strings.ToLower(w)]
 }
