@@ -678,6 +678,31 @@ function toggleSettings(open) {
   const on = open ?? el.settingsMenu.hidden;
   el.settingsMenu.hidden = !on;
   el.settings.setAttribute("aria-expanded", String(on));
+  if (on) loadBackup();
+}
+
+// The Tigris backup's state, read each time Settings opens. Hidden when the
+// server has no bucket (local runs).
+async function loadBackup() {
+  const box = $("backup"), text = $("backup-text");
+  let st;
+  try {
+    const r = await fetch("/api/mirror");
+    if (!r.ok) return;
+    st = await r.json();
+  } catch { return; }
+  box.hidden = !st.on;
+  if (!st.on) return;
+  const ago = (t) => {
+    const s = Math.max(0, Math.round((Date.now() - Date.parse(t)) / 1000));
+    if (s < 60) return s <= 1 ? "just now" : s + " seconds ago";
+    if (s < 3600) return Math.round(s / 60) + " min ago";
+    return Math.round(s / 3600) + " h ago";
+  };
+  if (st.failing) text.textContent = `Can't reach Tigris right now; ${st.pending} waiting, retrying. Everything is safe on the server.`;
+  else if (st.pending) text.textContent = `Saving ${st.pending} to Tigris…`;
+  else if (st.synced) text.textContent = `Conversations and memory copied to Tigris object storage, ${ago(st.synced)}.`;
+  else text.textContent = "Conversations and memory are copied to Tigris object storage.";
 }
 el.settings.addEventListener("click", (e) => { e.stopPropagation(); toggleSettings(); });
 el.settingsMenu.addEventListener("click", (e) => e.stopPropagation());

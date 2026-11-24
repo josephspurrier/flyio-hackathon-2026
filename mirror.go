@@ -38,6 +38,11 @@ type mirror struct {
 	dirty map[string]bool
 	kick  chan struct{}
 	done  chan struct{}
+
+	// For GET /api/mirror: when the bucket last matched the disk, and the
+	// last error since then.
+	synced  time.Time
+	lastErr string
 }
 
 // remote is the bucket. Keys are relative paths such as
@@ -59,6 +64,42 @@ var mirrored = regexp.MustCompile(`^(conversations/[0-9a-f]{16}/[0-9a-f]{16}|mem
 // syncDelay batches writes: a turn writes its conversation once, but a
 // memory save in the same turn and a quick next turn land in one upload.
 const syncDelay = time.Second
+
+// workers is how many uploads or downloads run at once. Each takes about
+// 0.2 to 0.3 s through the gateway, so one at a time a rebuilt Sprite with
+// a few hundred files would take a minute to start.
+const workers = 8
+
+// each runs f on every key, workers at a time, and returns the keys it
+// failed on with the last error.
+func each(keys []string, f func(string) error) ([]string, error) {
+	var (
+		mu     sync.Mutex
+		failed []string
+		last   error
+		wg     sync.WaitGroup
+	)
+	work := make(chan string)
+	for range min(workers, len(keys)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for k := range work {
+				if err := f(k); err != nil {
+					mu.Lock()
+					failed, last = append(failed, k), err
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	for _, k := range keys {
+		work <- k
+	}
+	close(work)
+	wg.Wait()
+	return failed, last
+}
 
 // newMirror returns nil (mirroring off) for an empty target. "file://dir"
 // mirrors to a folder, for tests and local runs; anything else is the
@@ -147,19 +188,42 @@ func (m *mirror) flush(ctx context.Context) (int, error) {
 	m.dirty = map[string]bool{}
 	m.mu.Unlock()
 
-	var last error
-	failed := 0
-	for _, k := range keys {
-		err := m.sync(ctx, k)
-		if err != nil {
-			last = err
-			failed++
-			m.mu.Lock()
-			m.dirty[k] = true
-			m.mu.Unlock()
-		}
+	failed, last := each(keys, func(k string) error { return m.sync(ctx, k) })
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, k := range failed {
+		m.dirty[k] = true
 	}
-	return failed, last
+	if last != nil {
+		m.lastErr = last.Error()
+	} else if len(m.dirty) == 0 {
+		m.synced, m.lastErr = time.Now(), ""
+	}
+	return len(failed), last
+}
+
+// mirrorStatus is what the page shows in Settings.
+type mirrorStatus struct {
+	On      bool       `json:"on"`
+	Synced  *time.Time `json:"synced,omitempty"` // last time nothing was waiting
+	Pending int        `json:"pending"`          // files not yet uploaded
+	// Failing, not the error itself: a network error carries the gateway
+	// URL, and with it the connection ID, which the page must not see.
+	Failing bool `json:"failing,omitempty"`
+}
+
+func (m *mirror) status() mirrorStatus {
+	if m == nil {
+		return mirrorStatus{}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := mirrorStatus{On: true, Pending: len(m.dirty), Failing: m.lastErr != ""}
+	if !m.synced.IsZero() {
+		t := m.synced.UTC()
+		st.Synced = &t
+	}
+	return st
 }
 
 func (m *mirror) sync(ctx context.Context, key string) error {
@@ -204,11 +268,13 @@ func (m *mirror) restore(ctx context.Context) error {
 		return nil
 	})
 
-	down, up := 0, 0
+	var need []string
 	for k := range have {
-		if _, ok := local[k]; ok || !mirrored.MatchString(k) {
-			continue
+		if _, ok := local[k]; !ok && mirrored.MatchString(k) {
+			need = append(need, k)
 		}
+	}
+	failed, err := each(need, func(k string) error {
 		b, err := m.r.get(ctx, k)
 		if err != nil {
 			return fmt.Errorf("get %s: %w", k, err)
@@ -217,14 +283,16 @@ func (m *mirror) restore(ctx context.Context) error {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			return err
 		}
+		// A distinct temporary name per file: several run at once.
 		if err := os.WriteFile(p+".tmp", b, 0o600); err != nil {
 			return err
 		}
-		if err := os.Rename(p+".tmp", p); err != nil {
-			return err
-		}
-		down++
+		return os.Rename(p+".tmp", p)
+	})
+	if err != nil {
+		return fmt.Errorf("%d of %d downloads failed: %w", len(failed), len(need), err)
 	}
+	down, up := len(need), 0
 	for k, n := range local {
 		if rn, ok := have[k]; !ok || rn != n {
 			m.mark(filepath.Join(m.dir, filepath.FromSlash(k)))
@@ -232,6 +300,11 @@ func (m *mirror) restore(ctx context.Context) error {
 		}
 	}
 	log.Printf("mirror: %d in the bucket, %d on disk; downloaded %d, uploading %d", len(have), len(local), down, up)
+	if up == 0 {
+		m.mu.Lock()
+		m.synced = time.Now()
+		m.mu.Unlock()
+	}
 	return nil
 }
 

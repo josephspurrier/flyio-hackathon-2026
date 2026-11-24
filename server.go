@@ -58,6 +58,7 @@ func (a *app) routes() http.Handler {
 	mux.Handle("POST /api/turn", a.api(a.turn))
 	mux.Handle("POST /api/speak", a.api(a.speak))
 	mux.Handle("GET /api/memory", a.api(a.listMemory))
+	mux.Handle("GET /api/mirror", a.api(a.mirrorStatus))
 	mux.Handle("POST /api/memory", a.api(a.addMemory))
 	mux.Handle("DELETE /api/memory", a.api(a.clearMemory))
 	mux.Handle("DELETE /api/memory/{id}", a.api(a.deleteMemory))
@@ -242,6 +243,12 @@ func (a *app) listMemory(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	writeJSON(w, ms)
+}
+
+// mirrorStatus says whether the Tigris backup is on and current, for
+// Settings. It is the same for every user and names no file.
+func (a *app) mirrorStatus(w http.ResponseWriter, r *http.Request, user string) {
+	writeJSON(w, a.store.mirror.status())
 }
 
 // addMemory saves a fact typed in the Memory panel (a text/plain body).

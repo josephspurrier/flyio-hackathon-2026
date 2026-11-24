@@ -74,6 +74,13 @@ bucket within a few seconds. Each upload through the gateway takes about
 0.2 to 0.3 s, off the turn's path. `to first audio` over 10 Sonnet turns:
 median 3.2 s without the mirror, 3.3 s with it, within Sonnet's spread (2.0
 to 4.9 s); the mirror only marks a file during a turn.
+Uploads at a flush and downloads at start run 8 at a time, so a rebuilt
+Sprite with hundreds of files is back in seconds (`TestMirrorParallel`: 50
+files with 20 ms per call take about 0.3 s instead of 1 s). Settings shows a
+Backup line: when the bucket last matched the disk, how many files are
+waiting, or that Tigris cannot be reached (`GET /api/mirror`, logged in; it
+names no file and no URL, so no connection ID reaches the page). It is hidden
+when `MIRROR_URL` is empty.
 
 ## Running it
 
@@ -102,7 +109,9 @@ npx -y @tigrisdata/cli buckets create <name> --access private --enable-snapshots
 ```
 
 Put the name in `sprite.mk` as `BUCKET`, then `make service`. Snapshots and
-soft delete are the bucket's own undo for a bad sync. `MIRROR_URL=file://<dir>`
+soft delete are the bucket's own undo for a bad sync. Take a snapshot before a risky
+change (`npx -y @tigrisdata/cli snapshots take <name>`; `snapshots list
+<name>` shows them); one was taken 2026-11-24 with the 9 files then live. `MIRROR_URL=file://<dir>`
 mirrors to a folder instead, for trying it locally. `bench.sh` runs on the Sprite
 and times spoken turns end to end; `memcheck.sh` checks memory saving.
 

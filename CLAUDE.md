@@ -43,7 +43,8 @@ pattern.
   0600 files, 0700 folders.
 - `mirror.go`: background copy of those files to a Tigris bucket
   (`MIRROR_URL`); the disk stays the source of truth, so turns never wait
-  on the network.
+  on the network. Its state is `GET /api/mirror` (Settings' Backup line);
+  take a bucket snapshot before anything that rewrites stored data.
 - `config.go`: every setting is an environment variable read here.
 - `bench.sh` (latency), `memcheck.sh` (when Claude saves memories), `*_ab.py`
   (A/B timing scripts): run on the Sprite.
