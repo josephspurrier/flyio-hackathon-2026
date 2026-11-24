@@ -1,0 +1,58 @@
+# 0010. Projects, a Leader and Sprite workers that build software
+
+- Status: Proposed
+- Date: 2026-11-24
+- Code: not started
+
+## Context
+
+The agent should build software, not only talk: a user describes work, it
+is split into tickets, and workers write the code. The Anthropic SDK has no
+bus between agents (the Messages API keeps no state between calls), and no
+SDK models projects, tickets or decisions, so that is our own state.
+
+## Decision
+
+- **Projects** hold tickets and decisions. A ticket is `backlog`, `ready`,
+  `in progress`, `blocked`, `review` or `done`, with an assignee.
+- **Workers** are Sprites, one per worker, created on demand by the hub,
+  at most **2 per user** (hard-coded). Each is off, or on in **single**
+  (one ticket, then off) or **continuous** mode (keeps taking tickets
+  assigned to it).
+- **Worker brain (option A):** our own tool loop with the Go SDK
+  (Messages API through the Anthropic gateway), with tools for bash, read,
+  write, edit, glob and grep in the worker's folder. Chosen over Managed
+  Agents with a self-hosted sandbox (needs an environment key per worker,
+  gateway support unverified) and Claude Code on the Sprite (not the SDK,
+  harder to show in the UI).
+- **The Leader** is a persistent Claude conversation per project, on the
+  hub. Every event (a decision answered, a ticket finished, a question
+  from a worker) starts one Leader turn; its tools create tickets, assign
+  them, set status and ask questions.
+- **Decisions** are threads under a project, shown with a count badge of
+  those waiting on the user. A worker that is stuck asks one, and its
+  ticket is blocked. The user answers; the Leader reviews, either asks a
+  follow-up in the same thread or resolves it, and unblocks or reassigns.
+- **Review:** a finished ticket goes to the Leader for review (`review`),
+  which moves it to `done` or back to the worker with notes.
+- **Code goes to GitHub**, as a branch and pull request per ticket.
+- **The hub is the bus.** Workers pull: a long poll for their next ticket,
+  and posts for progress, questions and completion, each with its own
+  worker token. The hub never calls into a worker.
+
+## Exceptions to [0001](0001-sprites-connector-gateway.md)
+
+- Creating Sprites needs a **Sprites API token** on the hub (there is no
+  Sprites connector). Kept in a git-ignored 0600 file, used only to create
+  and destroy Sprites named `worker-<user hash>-<n>`.
+- The GitHub connector's default scopes are `repo` and `read:org`: every
+  repo the connected account can see. Connect an account or org made for
+  the workers.
+
+## To verify before building
+
+- Whether the GitHub gateway forwards the REST API, and whether `git push`
+  works through it (if not, commits go through the Git Data API).
+- That a Sprites token can create and destroy a Sprite from inside
+  `hackathon`, and how long a new worker takes to be ready.
+- How a worker reaches the hub's URL while the URL is private.

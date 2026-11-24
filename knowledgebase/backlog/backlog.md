@@ -6,6 +6,26 @@ ships, delete it here and record it in [decisions](../decisions/README.md)
 
 Each item names its first concrete step.
 
+## Workers, Leader and projects ([ADR 0010](../decisions/0010-workers-leader-projects.md))
+
+- [ ] **Connect GitHub** in the Sprites dashboard (owner), with an account
+  or org made for the workers.
+- [ ] **Spike the GitHub gateway:** `curl -s <gateway>/github/<conn>/user`
+  from the Sprite, then a branch and a commit on a throwaway repo, then
+  `git push` through it.
+- [ ] **Spike creating a worker:** a Sprites token on `hackathon` creates
+  and destroys `worker-test`; time it.
+- [ ] **Spike worker to hub:** a worker Sprite reaching the hub's private
+  URL with a worker token.
+- [ ] **Store:** projects, tickets, decisions and workers as JSON under
+  `data/`, mirrored like the rest, with tests.
+- [ ] **Leader:** a persistent conversation per project with ticket and
+  decision tools.
+- [ ] **Worker:** the tool loop (bash, read, write, edit, glob, grep), the
+  long poll, off, single and continuous modes, pull requests.
+- [ ] **UI:** projects, tickets by status, the Decisions badge and
+  threads, the two worker slots with their modes.
+
 ## Backup (Tigris mirror)
 
 - [ ] **Test an outage.** Start a server on 8092 on the Sprite with
