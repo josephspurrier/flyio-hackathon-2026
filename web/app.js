@@ -85,7 +85,8 @@ async function sendTurn(samples) {
   try {
     const res = await fetch("/api/turn", {
       method: "POST",
-      headers: { "Content-Type": "audio/wav" },
+      // The time zone lets "what time is it" and "weather today" mean here.
+      headers: { "Content-Type": "audio/wav", "X-Timezone": Intl.DateTimeFormat().resolvedOptions().timeZone || "" },
       body: wav,
       signal: ctl.signal,
     });

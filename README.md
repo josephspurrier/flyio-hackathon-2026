@@ -5,9 +5,12 @@ Hacksgiving 2026 hackathon.
 
 ```
 browser mic -> Silero VAD (in the page) -> WAV -> this server on a Sprite
-  -> Deepgram speech-to-text -> Claude (streamed) -> sentence cutter
+  -> Deepgram speech-to-text -> Claude (streamed, with web search) -> sentence cutter
   -> Deepgram text-to-speech, per sentence, in parallel -> page plays in order
 ```
+
+Claude searches the web with Anthropic's own search tool when a question needs
+something current, and says "Let me check." first so the wait is not silent.
 
 Deepgram and Anthropic are reached through the Sprites connector gateway, so
 the server holds no API keys: the gateway identifies the Sprite and attaches

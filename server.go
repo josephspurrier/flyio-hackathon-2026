@@ -203,7 +203,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 		}
 	}()
 	go func() {
-		text, err := a.brain.Reply(ctx, history, deltas)
+		text, err := a.brain.Reply(ctx, history, r.Header.Get("X-Timezone"), deltas)
 		replied <- replyResult{text, err}
 	}()
 
