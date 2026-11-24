@@ -14,18 +14,21 @@ Each item names its first concrete step.
   and destroys `worker-test`; time it.
 - [x] **Spike worker to hub** (done 2026-11-24): the private URL blocks
   workers, so the hub drives them over the exec API instead.
-- [ ] **Spike a hub restart mid-exec:** start a 60 s exec, restart the
-  service, see whether `GET /v1/sprites/<worker>/exec` still lists it.
+- [x] **Spike a hub restart mid-ticket** (done 2026-11-24): an exec dies
+  with its client; a service on the worker survives, so the worker is a
+  service with an inbox and an outbox.
 - [ ] **Network policy:** a worker's outbound traffic limited to GitHub and
   the gateway.
 - [ ] **Store:** projects, tickets, decisions and workers as JSON under
   `data/`, mirrored like the rest, with tests.
 - [ ] **Leader:** a persistent conversation per project with ticket and
   decision tools.
-- [ ] **Worker:** the tool loop (bash, read, write, edit, glob, grep),
-  JSON-lines events on stdout, blocked-and-resume state on its disk, git.
+- [ ] **Worker:** a service that watches `inbox/`, runs the tool loop
+  (bash, read, write, edit, glob, grep), appends events to
+  `outbox/<ticket>.jsonl` and stdout, asks questions, uses git.
 - [ ] **Hub driver:** create, set up and destroy workers (2 per user),
-  run a ticket over exec, read its events, off, single and continuous.
+  write tickets and answers to the inbox, follow the log, catch up from
+  the outbox after a restart, off, single and continuous.
 - [ ] **UI:** projects, tickets by status, the Decisions badge and
   threads, the two worker slots with their modes.
 

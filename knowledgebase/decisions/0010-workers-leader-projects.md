@@ -40,15 +40,25 @@ SDK models projects, tickets or decisions, so that is our own state.
   personal access token limited to it (Contents and Pull requests read and
   write). Workers may push to `main` or open a pull request per ticket.
 - **The hub is the bus, and it drives the workers** through the Sprites
-  API (exec, fs, services) with its own Sprites token. A ticket is one
-  `POST /v1/sprites/<worker>/exec` of the worker program, which streams
-  JSON lines (progress, tool calls, a question, done) on stdout; the hub
-  reads them live and stores them. A worker that needs a decision writes
-  its state to its own disk and exits `blocked`; the answer starts a new
-  exec that resumes from that state. Continuous mode is the hub starting
-  the next exec when one ends. Workers never call the hub, hold no hub
-  credential, and sleep when idle. (Chosen over workers polling the hub:
-  see the spike below.)
+  API with its own Sprites token, through files and a service on each
+  worker:
+  - The worker program runs as a Sprites **service** (`worker`) while the
+    worker is on; stopping the service is off. It keeps running whether or
+    not the hub is connected.
+  - The hub hands over a ticket by writing `inbox/<ticket>.json` with
+    `fs/write`. The worker appends its events (progress, tool calls, a
+    question, done) as JSON lines to `outbox/<ticket>.jsonl` and to
+    stdout.
+  - The hub follows the service log (`services/worker/logs?duration=`) for
+    live updates and, after a restart, catches up by reading the outbox
+    with `fs/read` from the last line it stored. Nothing is lost when the
+    hub restarts or redeploys.
+  - A question is a `question` event; the ticket is blocked and the worker
+    waits (single) or moves on (continuous). The answer is another inbox
+    file.
+  - Workers never call the hub and hold no hub credential.
+  (Chosen over workers polling a public hub, and over one exec per ticket:
+  see the spikes below.)
 
 ## Exceptions to [0001](0001-sprites-connector-gateway.md)
 
@@ -96,9 +106,19 @@ SDK models projects, tickets or decisions, so that is our own state.
   `fs/read`, `fs/write`, services and a per-Sprite network policy, so the
   hub drives the workers instead. A public hub URL would also work (the
   app has its own logins) but the URL stays private for now.
-- If the hub restarts mid-ticket: whether the exec keeps running and can be
-  found again (`GET /v1/sprites/<worker>/exec` lists sessions). The worker
-  also writes its events to a file on its disk, so the hub can catch up
-  with `fs/read` either way.
+- ~~If the hub restarts mid-ticket~~ Spiked 2026-11-24 on `worker-test`:
+  - **One exec per ticket fails.** A 30 s exec whose client was killed
+    after 5 s stopped about 4 s later (9 ticks of 30), and the exec list
+    was empty, so there was nothing to re-attach to. A `setsid nohup`
+    child of an exec was killed when the exec returned.
+  - **A service survives.** A service started with `PUT
+    services/ticket` kept writing with no connection open (13, 25, then 47
+    lines at 8, 20 and 45 s), its log was readable afterwards with `logs?lines=`,
+    and `GET services/ticket` showed it running. A service is restarted
+    when it exits (`restart_count` 1, so the 40-line loop wrote 47), so the
+    worker program is a long-running daemon, not a per-ticket script.
+  - A public hub with workers polling it would also survive restarts; it
+    was not chosen because the API path needs no new public routes and no
+    credential on the worker.
 - The network policy: limiting each worker's outbound traffic to GitHub
   and the gateway.
