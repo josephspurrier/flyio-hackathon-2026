@@ -58,5 +58,7 @@ Changing anything in `SERVICE_ENV` or `sprite.mk` needs `make service`
 |---|---|
 | `~/voice/voice` | The server binary (`make deploy`). |
 | `~/voice/users.txt` | Logins. Never committed. |
+| `~/voice/sprites.token` | Sprites API token for creating workers ([ADR 0010](../decisions/0010-workers-leader-projects.md)). 0600, never committed or mirrored. |
+| `~/voice/github.token` | GitHub token for the demo repo only, expires 2026-12-24. 0600, never committed or mirrored. |
 | `~/voice/data/` | Session key, conversations, memory. Backed up to Tigris when the mirror is on. |
 | `/.sprite/logs/services/web.log` | The service log (`make logs`). |

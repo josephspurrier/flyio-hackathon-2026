@@ -35,7 +35,10 @@ SDK models projects, tickets or decisions, so that is our own state.
   follow-up in the same thread or resolves it, and unblocks or reassigns.
 - **Review:** a finished ticket goes to the Leader for review (`review`),
   which moves it to `done` or back to the worker with notes.
-- **Code goes to GitHub**, as a branch and pull request per ticket.
+- **Code goes to GitHub**, to one demo repo,
+  `josephspurrier/flyio-hackathon-worker-repo`, with a fine-grained
+  personal access token limited to it (Contents and Pull requests read and
+  write). Workers may push to `main` or open a pull request per ticket.
 - **The hub is the bus.** Workers pull: a long poll for their next ticket,
   and posts for progress, questions and completion, each with its own
   worker token. The hub never calls into a worker.
@@ -54,14 +57,20 @@ SDK models projects, tickets or decisions, so that is our own state.
   hub's Claude (chat and Leader) has **no file or shell tools**. Those
   tools exist only on worker Sprites, which never hold the token. Keep it
   that way: a Leader with bash could read the token.
-- The GitHub connector's default scopes are `repo` and `read:org`: every
-  repo the connected account can see. Connect an account or org made for
-  the workers.
+- **A GitHub token** instead of the GitHub connector, whose default scopes
+  (`repo`, `read:org`) reach every repo the account can see. The token is
+  in `~/voice/github.token` on the hub (0600, `GITHUB_TOKEN_FILE`), copied
+  to each worker when it is created, and used only through a git
+  credential helper and the API's `Authorization` header, never in a URL.
+  A worker runs bash, so it can read the token; accepted because it reaches
+  one repo and expires 2026-12-24.
 
 ## To verify before building
 
-- Whether the GitHub gateway forwards the REST API, and whether `git push`
-  works through it (if not, commits go through the Git Data API).
+- ~~GitHub access~~ Verified 2026-11-24 from `hackathon`: the token reads
+  the demo repo and gets 404 on any other; `git push` to `main` (1.2 s),
+  a branch push, opening and closing a pull request through the API, and
+  deleting the branch all worked.
 - ~~That a Sprites token can create and destroy a Sprite from inside
   `hackathon`~~ Verified 2026-11-24: with `Authorization: Bearer <token>`,
   `POST /v1/sprites {"name":"worker-test"}` returned 201 in 0.2-0.3 s, the

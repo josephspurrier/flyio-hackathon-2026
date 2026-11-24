@@ -8,11 +8,8 @@ Each item names its first concrete step.
 
 ## Workers, Leader and projects ([ADR 0010](../decisions/0010-workers-leader-projects.md))
 
-- [ ] **Connect GitHub** in the Sprites dashboard (owner), with an account
-  or org made for the workers.
-- [ ] **Spike the GitHub gateway:** `curl -s <gateway>/github/<conn>/user`
-  from the Sprite, then a branch and a commit on a throwaway repo, then
-  `git push` through it.
+- [x] **GitHub access** (done 2026-11-24): a fine-grained token for the
+  demo repo instead of the connector; push and pull requests verified.
 - [x] **Spike creating a worker** (done 2026-11-24, see the ADR): a Sprites token on `hackathon` creates
   and destroys `worker-test`; time it.
 - [ ] **Spike worker to hub:** a worker Sprite reaching the hub's private
