@@ -36,7 +36,15 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /login", a.loginPage)
 	mux.HandleFunc("POST /login", a.login)
 	mux.HandleFunc("POST /logout", a.logout)
-	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	// Icons are public: the sign-in page shows them too. The PNGs are
+	// icon.svg rendered at 32 and 180 px (Safari and the iOS home screen
+	// want bitmaps); redraw them if the SVG changes.
+	mux.Handle("GET /icon.svg", http.FileServerFS(static))
+	mux.Handle("GET /apple-touch-icon.png", http.FileServerFS(static))
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		http.ServeFileFS(w, r, static, "favicon.png")
+	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })
 	mux.Handle("GET /{$}", a.page(static, "index.html"))
 	mux.Handle("GET /app.js", a.page(static, "app.js"))

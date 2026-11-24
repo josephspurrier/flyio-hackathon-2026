@@ -1,4 +1,4 @@
-// Command voice serves a browser voice agent: the page listens with Silero VAD,
+// Command voice serves Sprite Agent, a browser voice and chat agent: the page listens with Silero VAD,
 // posts each finished utterance here as a WAV, and this server transcribes it
 // (Deepgram), writes a reply (Claude), and speaks it (Deepgram) sentence by
 // sentence. On a Fly.io Sprite, Deepgram and Claude are reached through the

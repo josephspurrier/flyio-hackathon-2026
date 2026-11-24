@@ -3,13 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in · Voice Agent</title>
+<title>Sign in · Sprite Agent</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body class="login">
 <main>
-  <span class="logo big" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12h2M7 8v8M11 5v14M15 8v8M19 10v4"/></svg></span>
-  <h1>Sign in to Voice Agent</h1>
+  <span class="logo big" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12h0M8 8v8M12 5v14M16 8v8M20 12h0"/></svg></span>
+  <h1>Sign in to Sprite Agent</h1>
   <p class="muted">Open to invited judges. Use the name and password you were sent.</p>
   {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
   <form method="post" action="/login">

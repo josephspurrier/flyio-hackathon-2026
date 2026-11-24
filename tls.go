@@ -32,7 +32,7 @@ func selfSignedCert(dataDir string) (tls.Certificate, error) {
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(time.Now().UnixNano()),
-		Subject:      pkix.Name{CommonName: "voice agent (self-signed)"},
+		Subject:      pkix.Name{CommonName: "Sprite Agent (self-signed)"},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().AddDate(1, 0, 0),
 		KeyUsage:     x509.KeyUsageDigitalSignature,

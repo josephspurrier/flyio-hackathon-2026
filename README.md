@@ -1,4 +1,6 @@
-# Voice agent on a Fly.io Sprite
+# Sprite Agent
+
+A voice and chat agent on a Fly.io Sprite.
 
 An assistant you talk to or type to, from a browser. Built for Fly.io's
 Hacksgiving 2026 hackathon.

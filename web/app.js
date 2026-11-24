@@ -236,7 +236,7 @@ async function loadList() {
   renderList();
   const cur = conversations.find((c) => c.id === convId);
   el.title.textContent = cur ? cur.title : "New conversation";
-  document.title = (cur ? cur.title + " · " : "") + "Voice Agent";
+  document.title = (cur ? cur.title + " · " : "") + "Sprite Agent";
 }
 
 async function openConversation(id) {
@@ -253,7 +253,7 @@ async function openConversation(id) {
     const c = await res.json();
     if (convId !== id) return;
     el.title.textContent = c.title;
-    document.title = c.title + " · Voice Agent";
+    document.title = c.title + " · Sprite Agent";
     renderConversation(c);
   } catch (e) {
     addError("Couldn't load that conversation.");
@@ -268,7 +268,7 @@ function newConversation() {
   el.log.textContent = "";
   showEmpty(true);
   el.title.textContent = "New conversation";
-  document.title = "Voice Agent";
+  document.title = "Sprite Agent";
   renderList();
   el.input.focus();
 }
@@ -542,7 +542,7 @@ function renderVoice() {
   el.muteAgent.setAttribute("aria-pressed", String(agentMuted));
   setIcon(el.muteAgent, agentMuted ? "speaker-off" : "speaker");
   el.muteAgent.title = agentMuted ? "Unmute the agent (replies are spoken)" : "Mute the agent (replies are text only)";
-  el.input.placeholder = voiceOn ? (micMuted ? "Mic muted. Type a message" : "Listening. Talk, or type a message") : "Message Voice Agent";
+  el.input.placeholder = voiceOn ? (micMuted ? "Mic muted. Type a message" : "Listening. Talk, or type a message") : "Message Sprite Agent";
 }
 
 el.voice.addEventListener("click", () => (voiceOn ? stopVoice() : startVoice()));
