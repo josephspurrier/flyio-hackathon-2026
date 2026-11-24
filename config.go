@@ -61,10 +61,11 @@ func loadConfig() config {
 		TTSSpeed:      env("TTS_SPEED", "1.35"),
 		AnthropicBase: strings.TrimRight(env("ANTHROPIC_BASE", "https://api.anthropic.com"), "/"),
 		AnthropicKey:  os.Getenv("ANTHROPIC_API_KEY"),
-		// Haiku by default: a voice turn waits on the first sentence, so time
-		// to first text is most of the latency. Measured on the Sprite, Opus
-		// 5.5 at low effort took 4.7 to 5 s to first audio, Haiku about 2.
-		Model:     env("MODEL", "claude-haiku-5-5"),
+		// Sonnet by default, at low effort: a voice turn waits on the first
+		// sentence, so time to first text is most of the latency. Measured on
+		// the Sprite, Opus 5.5 at low effort took 4.7 to 5 s to first audio,
+		// Haiku about 2. MODEL=claude-haiku-5-5 is the faster choice.
+		Model:     env("MODEL", "claude-sonnet-5-5"),
 		Effort:    env("EFFORT", "low"),
 		DataDir:   env("DATA_DIR", "data"),
 		TurnLimit: envInt("TURN_LIMIT", 200),

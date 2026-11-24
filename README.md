@@ -37,6 +37,6 @@ and times spoken turns end to end.
 ## Settings
 
 Environment variables, read in `config.go`: `MODEL` (default
-`claude-haiku-5-5`), `EFFORT`, `TTS_VOICE`, `TTS_SPEED` (0.7 to 1.5),
+`claude-sonnet-5-5`), `EFFORT`, `TTS_VOICE`, `TTS_SPEED` (0.7 to 1.5),
 `STT_MODEL`, `TURN_LIMIT` (turns per user per day), `USERS` or `USERS_FILE`,
 `DEEPGRAM_BASE` and `ANTHROPIC_BASE` (gateway URLs on a Sprite), `FAKE`, `TLS=self`.

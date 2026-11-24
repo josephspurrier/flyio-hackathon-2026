@@ -31,7 +31,7 @@ GATEWAY = https://api.sprites.dev/v1/gateway
 # Connection IDs live in sprite.mk (git-ignored; copy sprite.mk.example). Find
 # them with: sprite exec -- curl -s https://api.sprites.dev/v1/gateway/list
 -include sprite.mk
-SERVICE_ENV = USERS_FILE=users.txt,ADDR=:8080,MODEL=claude-haiku-5-5,TTS_SPEED=1.35,DEEPGRAM_BASE=$(GATEWAY)/deepgram/$(DEEPGRAM_CONN),ANTHROPIC_BASE=$(GATEWAY)/anthropic/$(ANTHROPIC_CONN)
+SERVICE_ENV = USERS_FILE=users.txt,ADDR=:8080,MODEL=claude-sonnet-5-5,TTS_SPEED=1.35,DEEPGRAM_BASE=$(GATEWAY)/deepgram/$(DEEPGRAM_CONN),ANTHROPIC_BASE=$(GATEWAY)/anthropic/$(ANTHROPIC_CONN)
 service:
 	@test -n "$(DEEPGRAM_CONN)" -a -n "$(ANTHROPIC_CONN)" || { echo "set DEEPGRAM_CONN and ANTHROPIC_CONN in sprite.mk"; exit 1; }
 	sprite exec -s $(SPRITE) --no-stdin -- sh -c 'sprite-env services delete web >/dev/null 2>&1; sprite-env services create web --cmd /home/sprite/voice/voice --dir /home/sprite/voice --env $(SERVICE_ENV) --http-port 8080 --no-stream'
