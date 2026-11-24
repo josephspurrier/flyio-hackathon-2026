@@ -12,8 +12,11 @@ func TestStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := s.create("ann")
-	if _, err := s.add("ann", a.ID, "What is the tallest mountain in Europe?", "Mount Elbrus."); err != nil {
+	if _, err := s.add("ann", a.ID, "What is the tallest mountain in Europe?", "Mount Elbrus.", []string{"Remembered: Likes mountains."}); err != nil {
 		t.Fatal(err)
+	}
+	if c, _ := s.get("ann", a.ID); len(c.Messages) != 2 || len(c.Messages[1].Notes) != 1 || c.Messages[0].Notes != nil {
+		t.Fatalf("notes not kept with the reply: %+v", c.Messages)
 	}
 	list, _ := s.list("ann")
 	if len(list) != 2 || list[0].ID != a.ID || list[0].Title != "What is the tallest mountain in Europe" {

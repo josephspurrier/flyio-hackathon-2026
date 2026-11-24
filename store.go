@@ -30,6 +30,10 @@ type message struct {
 	Role string    `json:"role"` // "user" or "assistant"
 	Text string    `json:"text"`
 	At   time.Time `json:"at"`
+	// Notes are what a reply did besides talking ("Remembered: Lives in
+	// Denver."), shown under it again when the conversation is reopened.
+	// The page only: they are not sent to Claude.
+	Notes []string `json:"notes,omitempty"`
 }
 
 type conversation struct {
@@ -150,7 +154,7 @@ func (s *store) delete(user, id string) error {
 }
 
 // add appends one exchange. The first one also names the conversation.
-func (s *store) add(user, id, said, reply string) (*conversation, error) {
+func (s *store) add(user, id, said, reply string, notes []string) (*conversation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, err := s.read(user, id)
@@ -161,7 +165,9 @@ func (s *store) add(user, id, said, reply string) (*conversation, error) {
 	if len(c.Messages) == 0 {
 		c.Title = titleFrom(said)
 	}
-	c.Messages = append(c.Messages, message{"user", said, now}, message{"assistant", reply, now})
+	c.Messages = append(c.Messages,
+		message{Role: "user", Text: said, At: now},
+		message{Role: "assistant", Text: reply, At: now, Notes: notes})
 	c.Updated = now
 	return c, s.write(user, c)
 }

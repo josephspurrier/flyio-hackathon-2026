@@ -391,6 +391,9 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 		err  error
 	}
 	replied := make(chan replyResult, 1)
+	// notes is written by the goroutine below and read only after it has
+	// closed shown, which the send loop waits for.
+	var notes []string
 	go func() {
 		defer close(queue)
 		defer close(shown)
@@ -410,6 +413,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 				continue
 			}
 			if d.Memory != "" {
+				notes = append(notes, d.Memory)
 				shown <- event{Type: "memory", Text: d.Memory}
 				continue
 			}
@@ -483,7 +487,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	if reply != "" {
-		if _, err := a.store.add(user, conv.ID, said, reply); err != nil {
+		if _, err := a.store.add(user, conv.ID, said, reply, notes); err != nil {
 			log.Printf("%s: save conversation: %v", user, err)
 		}
 	}

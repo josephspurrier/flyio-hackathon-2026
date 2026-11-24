@@ -49,6 +49,12 @@ sidebar lists the facts, adds one by hand, deletes one, or forgets everything
 per user, at most 100 facts of 200 characters, in
 `data/memory/<user hash>.json` (the same hash names the user's conversations
 folder). Say "remember that ..." in fake mode to see it.
+The chips are saved with the reply (`notes` in the conversation file) and
+shown again when it is reopened. `memcheck.sh` runs on the Sprite and checks
+when Claude saves: 8 things worth keeping and 12 that are not (questions,
+moods, one-off plans), each in a new conversation with an empty memory. It
+deletes what it made. Measured 2026-11-24 with Sonnet 5.5, `TRIES=2`: 40 of 40
+right.
 
 ## Running it
 
@@ -63,7 +69,7 @@ On a Sprite: put logins in `~/voice/users.txt` there (`name:password` per
 line), copy `sprite.mk.example` to `sprite.mk` with your connection IDs, then
 `make deploy` (build, push, restart) and `make service` (create the service
 with its settings). `make logs` tails the log. `bench.sh` runs on the Sprite
-and times spoken turns end to end.
+and times spoken turns end to end; `memcheck.sh` checks memory saving.
 
 ## Settings
 

@@ -284,6 +284,7 @@ function renderConversation(c) {
   el.log.textContent = "";
   for (const m of c.messages || []) {
     const shown = addMessage(m.role === "user" ? "user" : "bot", m.text);
+    for (const n of m.notes || []) shown.body.append(memoryChip(n));
     if (m.role !== "user") addActions(shown);
   }
   showEmpty(!(c.messages || []).length);
@@ -467,17 +468,10 @@ async function sendTurn(body, contentType, typed) {
             bot.body.insertBefore(textEl, bot.body.querySelector(".meta"));
             setStatus("searching", "Searching");
             break;
-          case "memory": {
-            // Saved or forgotten by the agent. Click it to see the list.
-            const m = make("button", "chip memory");
-            m.type = "button";
-            m.title = "Open Memory";
-            m.append(icon("memory"), document.createTextNode(ev.text));
-            m.addEventListener("click", openMemory);
-            bot.body.insertBefore(m, bot.body.querySelector(".meta"));
+          case "memory":
+            bot.body.insertBefore(memoryChip(ev.text), bot.body.querySelector(".meta"));
             loadMemory();
             break;
-          }
           case "delta": {
             thinking.remove();
             if (chip) { chip.classList.remove("live"); chip.lastChild.textContent = "Searched the web"; }
@@ -747,6 +741,17 @@ el.scrim.addEventListener("click", closeDrawer);
 el.newChat.addEventListener("click", newConversation);
 
 // ---- memory ----
+
+// memoryChip shows a fact the agent saved or forgot under its reply. A click
+// opens the Memory panel.
+function memoryChip(text) {
+  const m = make("button", "chip memory");
+  m.type = "button";
+  m.title = "Open Memory";
+  m.append(icon("memory"), document.createTextNode(text));
+  m.addEventListener("click", openMemory);
+  return m;
+}
 
 async function loadMemory() {
   let ms = [];
