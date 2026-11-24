@@ -13,7 +13,7 @@ Each item names its first concrete step.
 - [ ] **Spike the GitHub gateway:** `curl -s <gateway>/github/<conn>/user`
   from the Sprite, then a branch and a commit on a throwaway repo, then
   `git push` through it.
-- [ ] **Spike creating a worker:** a Sprites token on `hackathon` creates
+- [x] **Spike creating a worker** (done 2026-11-24, see the ADR): a Sprites token on `hackathon` creates
   and destroys `worker-test`; time it.
 - [ ] **Spike worker to hub:** a worker Sprite reaching the hub's private
   URL with a worker token.

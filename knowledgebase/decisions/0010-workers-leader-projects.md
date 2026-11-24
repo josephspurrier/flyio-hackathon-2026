@@ -62,6 +62,12 @@ SDK models projects, tickets or decisions, so that is our own state.
 
 - Whether the GitHub gateway forwards the REST API, and whether `git push`
   works through it (if not, commits go through the Git Data API).
-- That a Sprites token can create and destroy a Sprite from inside
-  `hackathon`, and how long a new worker takes to be ready.
+- ~~That a Sprites token can create and destroy a Sprite from inside
+  `hackathon`~~ Verified 2026-11-24: with `Authorization: Bearer <token>`,
+  `POST /v1/sprites {"name":"worker-test"}` returned 201 in 0.2-0.3 s, the
+  first `POST /v1/sprites/worker-test/exec` (cold start included) 200 in
+  0.1 s, `DELETE /v1/sprites/worker-test` 204 in 0.2-0.3 s. A new Sprite has
+  8 CPUs, 16 GB, 99 GB disk, and `claude`, `go`, `git`, `python3`, `node`
+  already installed. The token sees the whole org (it listed `hackathon`),
+  so the `worker-` name check in our code is the only fence.
 - How a worker reaches the hub's URL while the URL is private.
