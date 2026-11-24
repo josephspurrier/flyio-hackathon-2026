@@ -43,8 +43,17 @@ SDK models projects, tickets or decisions, so that is our own state.
 ## Exceptions to [0001](0001-sprites-connector-gateway.md)
 
 - Creating Sprites needs a **Sprites API token** on the hub (there is no
-  Sprites connector). Kept in a git-ignored 0600 file, used only to create
-  and destroy Sprites named `worker-<user hash>-<n>`.
+  Sprites connector, and Sprites has no secrets store: a service's
+  environment is part of its definition). It lives in
+  `~/voice/sprites.token` on the hub Sprite, mode 0600, named by
+  `SPRITES_TOKEN_FILE`, and is used only to create and destroy Sprites
+  named `worker-<user hash>-<n>`. It is outside `data/`, so it is never
+  mirrored, and never in the repo, `sprite.mk` or the service definition.
+- Nothing on the hub can read it out: the page is served from the binary,
+  disk reads are limited to fixed files and pattern-checked IDs, and the
+  hub's Claude (chat and Leader) has **no file or shell tools**. Those
+  tools exist only on worker Sprites, which never hold the token. Keep it
+  that way: a Leader with bash could read the token.
 - The GitHub connector's default scopes are `repo` and `read:org`: every
   repo the connected account can see. Connect an account or org made for
   the workers.
