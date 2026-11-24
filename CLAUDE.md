@@ -3,7 +3,8 @@
 A voice and chat agent for Fly.io's Hacksgiving 2026 hackathon (Nov 23-29,
 2026; submissions close at midnight PST on Nov 29). Go server plus a plain
 HTML/JS page in `web/` (embedded), running on the Sprite `hackathon`.
-README.md is the user-facing description; this file is how to work on it.
+README.md is the public face (features, quick start); `knowledgebase/` holds
+the detail; this file is how to work on it.
 
 ```
 browser mic -> Silero VAD (page) -> WAV -> server -> Deepgram STT -> Claude (streamed,
@@ -49,6 +50,34 @@ pattern.
 - `bench.sh` (latency), `memcheck.sh` (when Claude saves memories), `*_ab.py`
   (A/B timing scripts): run on the Sprite.
 
+## Knowledgebase
+
+`knowledgebase/` is where everything about the project is written down.
+**Read the matching ADR before changing the code it names.**
+
+- `setup/configuration.md`: every setting, `sprite.mk`, files on the
+  Sprite. The only place settings are listed: README and this file link to
+  it rather than repeat it.
+- `setup/deploy.md`, `setup/testing.md`, `setup/api.md`: deploy steps,
+  tests and benchmarks, routes and turn events.
+- `decisions/`: one ADR per decision (`NNNN-title.md`, template in its
+  README) and the table of completed features.
+- `backlog/backlog.md`: follow-on work by feature, each with its first
+  concrete step.
+
+Every feature or change of approach, in the same commit:
+1. Write a new ADR or update the existing one, with what was measured
+   (result, date, n).
+2. Add it to the completed table in `decisions/README.md`.
+3. Delete the item from the backlog; add the follow-ups it revealed.
+4. New settings in `setup/configuration.md`; new routes in `setup/api.md`;
+   new steps in `setup/deploy.md` or `setup/testing.md`.
+5. Touch README.md only when what a visitor sees changes (a feature line,
+   a command).
+
+Next steps proposed to the user go into the backlog too, so they outlive
+the conversation.
+
 ## External services and secrets
 
 Deepgram, Anthropic and Tigris are reached through the Sprites connector
@@ -71,9 +100,8 @@ Before every commit, scan the staged diff for connection IDs, passwords,
 
 - No em-dashes anywhere (code, comments, docs, commit messages).
 - Comments explain why, especially where code looks odd.
-- Update README.md in the same change as any feature or setup step: what it
-  does, the setting, the route, and how it was tested (with the measured
-  result and date).
+- Document every feature in the knowledgebase in the same change (see
+  above); README.md stays short.
 - Add a test with each change to stored data or the turn protocol.
 - Commit and push straight to `main`; no branches, no attribution lines.
 - No `rm` in commands: use fresh `mktemp -d` folders instead of cleaning up.

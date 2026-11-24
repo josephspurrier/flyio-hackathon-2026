@@ -19,9 +19,10 @@ run: build
 # Ship to the Sprite: cross-compile, push, restart the service.
 SPRITE ?= hackathon
 deploy:
+	sprite exec -s $(SPRITE) --no-stdin -- mkdir -p /home/sprite/voice
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o bin/voice-linux .
 	sprite file push -s $(SPRITE) bin/voice-linux /home/sprite/voice/voice.new
-	sprite exec -s $(SPRITE) --no-stdin -- sh -c 'chmod 755 ~/voice/voice.new && mv ~/voice/voice.new ~/voice/voice && sprite-env services restart web'
+	sprite exec -s $(SPRITE) --no-stdin -- sh -c 'chmod 755 ~/voice/voice.new && mv ~/voice/voice.new ~/voice/voice && { sprite-env services restart web || echo "no service yet: run make service"; }'
 logs:
 	sprite exec -s $(SPRITE) --no-stdin -- tail -n 40 /.sprite/logs/services/web.log
 
