@@ -12,6 +12,8 @@
 <link rel="stylesheet" href="/style.css">
 <!-- Silero VAD in the browser. Versions are pinned: the VAD bundle loads its
      model, worklet and the onnxruntime wasm from these same paths. -->
+<!-- First and not deferred, so it hears errors from every script below. -->
+<script src="/errors.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.wasm.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/bundle.min.js" defer></script>
 </head>

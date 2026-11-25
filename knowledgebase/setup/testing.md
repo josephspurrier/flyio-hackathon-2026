@@ -14,6 +14,31 @@ take them, a worker asks a question, the user answers, the Leader resolves
 it, and both commits land in a local bare repo. It needs `git` on the
 path.
 
+## The page (`make smoke`)
+
+```bash
+make smoke   # headless Chrome against a FAKE server; needs Chrome and node
+```
+
+`smoke/smoke.mjs` starts its own FAKE server (fresh data folder, free
+port) and headless Chrome (fresh profile), opens home, a conversation
+link, and a project's Chat, Board, Decisions and New project at desktop
+and phone widths, leaves a project from the sidebar, changes the hash in
+place, and fails on any script error or a part that did not load. It
+also throws an error in the page on purpose and expects the server to log
+it (see Page errors). It exists because a start-up error (127d1c3) left
+the conversation list empty and the Go tests never run the page; with
+that bug put back it fails 64 checks. `CHROME=` overrides the browser's
+path. Run it with every change under `web/`.
+
+## Page errors in the log
+
+`web/errors.js` loads first and sends the page's uncaught errors and
+unhandled rejections to `POST /api/clienterror`, which logs one line each
+(`<user>: page error: <message> at <file>:<line> on "<hash>"; stack: ...`),
+at most 30 a user an hour. `make logs | grep "page error"` shows what
+broke in a judge's browser.
+
 ## Locally, with no keys
 
 ```bash

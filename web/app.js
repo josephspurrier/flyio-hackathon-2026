@@ -852,14 +852,23 @@ async function init() {
     initSpeed(me.speed);
     initVoices(me.voices, me.voice);
   } catch (_) {}
-  const m = location.hash.match(/^#\/c\/([0-9a-f]{16})$/);
   await loadList();
   loadMemory();
-  // A project (#/p/<id>/<view>) is opened by projects.js.
+  route();
+  // The page's own moves use replaceState, which fires nothing; this is
+  // for the back button, a pasted link and an edited address.
+  addEventListener("hashchange", route);
+  if (matchMedia("(min-width: 821px)").matches) el.input.focus();
+}
+
+// route opens what the address names: #/c/<id> a conversation, #/p/...
+// a project (projects.js), anything else a new conversation.
+function route() {
+  const m = location.hash.match(/^#\/c\/([0-9a-f]{16})$/);
   if (location.hash === "#/p/new") newProject();
   else if (openProjectFromHash()) {}
   else if (m && conversations.some((c) => c.id === m[1])) openConversation(m[1]);
+  else if (convId || projectId || view) newConversation();
   else showEmpty(true);
-  if (matchMedia("(min-width: 821px)").matches) el.input.focus();
 }
 document.addEventListener("DOMContentLoaded", init);

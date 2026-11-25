@@ -1,0 +1,172 @@
+// smoke.mjs loads the page in headless Chrome against a FAKE server and
+// fails on any script error or a part of the page that did not load. It
+// exists because a start-up error (127d1c3: init ran before projects.js)
+// left the conversation list empty and nothing else noticed: the Go tests
+// never run the page.
+//
+// It starts its own server (bin/voice, FAKE=1, a fresh data folder, a free
+// port) and its own Chrome (a fresh profile, a free DevTools port), and
+// stops both by their process handles when it ends. Run it with
+// `make smoke`. CHROME overrides the browser's path.
+//
+// It also checks web/errors.js end to end: it throws an error on purpose
+// and expects the server to log it as a page error.
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer } from "node:net";
+
+const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const failures = [];
+const fail = (what) => { failures.push(what); console.log("  FAIL " + what); };
+const pass = (what) => console.log("  ok   " + what);
+const children = [];
+function stopAll() { for (const c of children) { try { c.kill("SIGINT"); } catch (_) {} } }
+process.on("exit", stopAll);
+
+function freePort() {
+  return new Promise((res) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); });
+}
+
+async function until(what, fn, ms = 10000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { const v = await fn(); if (v) return v; await sleep(100); }
+  throw new Error("timed out waiting for " + what);
+}
+
+// ---- the server ----
+const port = await freePort();
+const base = `http://127.0.0.1:${port}`;
+let serverLog = "";
+const server = spawn("./bin/voice", [], {
+  env: { ...process.env, FAKE: "1", USERS: "judge:test", ADDR: `127.0.0.1:${port}`, DATA_DIR: mkdtempSync(join(tmpdir(), "smoke-data-")), MIRROR_URL: "" },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+children.push(server);
+server.stdout.on("data", (b) => serverLog += b);
+server.stderr.on("data", (b) => serverLog += b);
+await until("the server", () => serverLog.includes("listening on"));
+
+const login = await fetch(base + "/login", { method: "POST", body: new URLSearchParams({ name: "judge", password: "test" }), redirect: "manual" });
+const cookie = (login.headers.get("set-cookie") || "").match(/session=([^;]+)/)?.[1];
+if (!cookie) throw new Error("login gave no session cookie");
+const call = (path, opts = {}) => fetch(base + path, { ...opts, headers: { Cookie: "session=" + cookie, ...(opts.headers || {}) } });
+const turn = await (await call("/api/turn?speak=0", { method: "POST", headers: { "Content-Type": "text/plain" }, body: "hello smoke" })).text();
+const convId = turn.match(/"id":"([0-9a-f]{16})"/)?.[1];
+const proj = await (await call("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Smoke project" }) })).json();
+await call(`/api/projects/${proj.id}/leader`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "Plan a ticket" }) });
+
+// ---- Chrome ----
+if (!existsSync(CHROME)) throw new Error("no Chrome at " + CHROME + " (set CHROME)");
+const profile = mkdtempSync(join(tmpdir(), "smoke-chrome-"));
+const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "about:blank"], { stdio: "ignore" });
+children.push(chrome);
+const activePort = join(profile, "DevToolsActivePort");
+const [devPort] = (await until("Chrome", () => existsSync(activePort) && readFileSync(activePort, "utf8").trim().split("\n").length >= 2 && readFileSync(activePort, "utf8"))).split("\n");
+const { webSocketDebuggerUrl } = await until("DevTools", async () => { try { return await (await fetch(`http://127.0.0.1:${devPort}/json/version`)).json(); } catch (_) { return null; } });
+
+const sock = new WebSocket(webSocketDebuggerUrl);
+await new Promise((r, j) => { sock.onopen = r; sock.onerror = j; });
+let nextId = 0;
+const pending = {};
+let pageErrors = [];
+sock.onmessage = (m) => {
+  const d = JSON.parse(m.data);
+  if (d.id && pending[d.id]) { pending[d.id](d); delete pending[d.id]; return; }
+  if (d.method === "Runtime.exceptionThrown") {
+    const x = d.params.exceptionDetails;
+    pageErrors.push((x.exception?.description || x.text).split("\n")[0]);
+  }
+  if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") pageErrors.push("console.error: " + d.params.args.map((a) => a.value ?? a.description).join(" "));
+};
+const send = (method, params = {}, sessionId) => new Promise((r) => { const id = ++nextId; pending[id] = r; sock.send(JSON.stringify({ id, method, params, sessionId })); });
+const { result: { targetId } } = await send("Target.createTarget", { url: "about:blank" });
+const { result: { sessionId } } = await send("Target.attachToTarget", { targetId, flatten: true });
+const cdp = (m, p) => send(m, p, sessionId);
+await cdp("Runtime.enable");
+await cdp("Network.enable");
+await cdp("Network.setCookie", { name: "session", value: cookie, domain: "127.0.0.1", path: "/" });
+const evaluate = async (js) => (await cdp("Runtime.evaluate", { expression: js, awaitPromise: true, returnByValue: true })).result?.result?.value;
+
+// state is what a check needs to know about the page, read in one go.
+const STATE = `(() => { const $ = (id) => document.getElementById(id); const shown = (id) => !!$(id) && !$(id).hidden && $(id).offsetParent !== null; return {
+  avatar: $("avatar")?.textContent || "", list: $("conversations")?.innerText || "", projects: $("projects-list")?.innerText || "",
+  title: $("title")?.textContent || "", msgs: $("log")?.childElementCount || 0, empty: shown("empty"),
+  nav: shown("project-nav"), board: shown("project-board"), decisions: shown("project-decisions"), create: shown("project-create"),
+  composer: shown("composer-wrap"), columns: document.querySelectorAll("#project-board .column").length, chips: document.querySelectorAll("#log .lacts .chip").length,
+  placeholder: $("input")?.placeholder || "", hash: location.hash }; })()`;
+
+async function visit(name, hash, checks, width = 1400) {
+  console.log(`${name} (${width}px)`);
+  pageErrors = [];
+  await cdp("Emulation.setDeviceMetricsOverride", { width, height: 860, deviceScaleFactor: 1, mobile: width < 600 });
+  // about:blank first: a URL that differs only in its hash would not reload.
+  await cdp("Page.navigate", { url: "about:blank" });
+  await cdp("Page.navigate", { url: base + "/" + hash });
+  await sleep(1500);
+  const s = await evaluate(STATE);
+  if (!s) { fail(`${name}: the page did not answer`); return; }
+  for (const [label, ok] of Object.entries(checks(s))) ok ? pass(label) : fail(`${name}: ${label} (${JSON.stringify(s)})`);
+  if (pageErrors.length) fail(`${name}: script errors: ${pageErrors.join("; ")}`); else pass("no script errors");
+}
+
+const always = (s) => ({ "avatar has the user's initial": s.avatar === "j", "conversation list loaded": s.list.includes("hello smoke"), "projects list loaded": s.projects.includes("Smoke project") });
+
+for (const width of [1400, 390]) {
+  await visit("home", "", (s) => ({ ...always(s), "empty state shown": s.empty, "title is New conversation": s.title === "New conversation", "no project switch": !s.nav }), width);
+  await visit("conversation link", `#/c/${convId}`, (s) => ({ ...always(s), "messages loaded": s.msgs >= 2, "title is the conversation's": s.title === "hello smoke" }), width);
+  await visit("project chat", `#/p/${proj.id}/chat`, (s) => ({ ...always(s), "title is the project's": s.title === "Smoke project", "project switch shown": s.nav, "Leader chat loaded": s.msgs >= 2, "action chips shown": s.chips >= 1, "composer talks to the Leader": s.placeholder.includes("Leader") }), width);
+  await visit("project board", `#/p/${proj.id}/board`, (s) => ({ ...always(s), "board shown": s.board, "six columns": s.columns === 6, "composer shown": s.composer }), width);
+  await visit("project decisions", `#/p/${proj.id}/decisions`, (s) => ({ ...always(s), "decisions shown": s.decisions }), width);
+  await visit("new project", "#/p/new", (s) => ({ ...always(s), "create form shown": s.create, "composer hidden": !s.composer }), width);
+}
+
+// Leaving a project for a conversation from the sidebar.
+console.log("project, then a conversation from the sidebar");
+pageErrors = [];
+await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 860, deviceScaleFactor: 1, mobile: false });
+await cdp("Page.navigate", { url: base + `/#/p/${proj.id}/board` });
+await sleep(1500);
+await evaluate(`document.querySelector('#conversations a').click()`);
+await sleep(800);
+const left = await evaluate(STATE);
+left.title === "hello smoke" && !left.nav && !left.board && left.msgs >= 2 ? pass("conversation open, project views gone") : fail("leaving a project: " + JSON.stringify(left));
+pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
+
+// The back button and an edited address change only the hash.
+console.log("hash changes in the same page");
+pageErrors = [];
+await evaluate(`location.hash = "#/p/${proj.id}/board"`);
+await sleep(1200);
+let h = await evaluate(STATE);
+h.board && h.title === "Smoke project" ? pass("hash to a project board opens it") : fail("hash to board: " + JSON.stringify(h));
+await evaluate(`location.hash = "#/c/${convId}"`);
+await sleep(1200);
+h = await evaluate(STATE);
+h.title === "hello smoke" && !h.nav && h.msgs >= 2 ? pass("hash to a conversation opens it") : fail("hash to conversation: " + JSON.stringify(h));
+await evaluate(`location.hash = ""`);
+await sleep(800);
+h = await evaluate(STATE);
+h.title === "New conversation" && h.empty ? pass("empty hash is a new conversation") : fail("empty hash: " + JSON.stringify(h));
+pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
+
+// errors.js: an error thrown on purpose must reach the server's log.
+console.log("page errors reach the server log");
+// Both from a timer: an error in the evaluated expression itself would go
+// back to DevTools instead of the page's handlers.
+await evaluate(`setTimeout(() => { throw new Error("smoke probe " + 1) }, 0); setTimeout(() => { Promise.reject(new Error("smoke rejection")) }, 0); 1`);
+try {
+  await until("the probe in the log", () => serverLog.includes("page error: Uncaught Error: smoke probe 1") || serverLog.includes("page error: Error: smoke probe 1"), 5000);
+  pass("thrown error logged");
+  await until("the rejection in the log", () => serverLog.includes("page error: Error: smoke rejection"), 5000);
+  pass("unhandled rejection logged");
+} catch (e) { fail(e.message + "\n" + serverLog.split("\n").filter((l) => l.includes("page error")).join("\n")); }
+const stray = serverLog.split("\n").filter((l) => l.includes("page error") && !l.includes("smoke "));
+stray.length ? fail("unexpected page errors in the server log:\n" + stray.join("\n")) : pass("no other page errors logged");
+
+sock.close();
+stopAll();
+console.log(failures.length ? `\n${failures.length} failed` : "\nsmoke: all passed");
+process.exit(failures.length ? 1 : 0);

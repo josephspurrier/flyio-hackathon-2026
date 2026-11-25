@@ -27,7 +27,7 @@ func main() {
 	stt, tts := newSpeech(cfg)
 	brain := newBrain(cfg)
 	auth := newAuth(cfg)
-	app := &app{cfg: cfg, auth: auth, stt: stt, tts: tts, brain: brain, store: newStore(cfg.DataDir), mem: newMemories(cfg.DataDir)}
+	app := &app{cfg: cfg, auth: auth, stt: stt, tts: tts, brain: brain, store: newStore(cfg.DataDir), mem: newMemories(cfg.DataDir), pageErrs: newPageErrors()}
 
 	// MIRROR_URL copies conversations and memory to a bucket in the
 	// background (see mirror.go). It is pulled from before serving, so a

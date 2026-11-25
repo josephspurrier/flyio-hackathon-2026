@@ -32,6 +32,7 @@ type app struct {
 	projects *projectStore
 	leader   leader
 	workers  *drivers // nil when workers are not set up
+	pageErrs *pageErrors
 }
 
 var loginTmpl = template.Must(template.ParseFS(webFS, "web/login.html"))
@@ -55,8 +56,10 @@ func (a *app) routes() http.Handler {
 	mux.Handle("GET /{$}", a.page(static, "index.html"))
 	mux.Handle("GET /app.js", a.page(static, "app.js"))
 	mux.Handle("GET /projects.js", a.page(static, "projects.js"))
+	mux.Handle("GET /errors.js", a.page(static, "errors.js"))
 	mux.Handle("GET /style.css", http.FileServerFS(static))
 	mux.Handle("GET /api/me", a.api(a.me))
+	mux.Handle("POST /api/clienterror", a.api(a.clientError))
 	mux.Handle("GET /api/conversations", a.api(a.listConversations))
 	mux.Handle("GET /api/conversations/{id}", a.api(a.getConversation))
 	mux.Handle("DELETE /api/conversations/{id}", a.api(a.deleteConversation))

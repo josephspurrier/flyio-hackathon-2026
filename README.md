@@ -80,6 +80,7 @@ The full walkthrough, including the backup bucket, is in
 | Command | What it does |
 |---|---|
 | `make test` | `go vet` and unit tests with the race detector. |
+| `make smoke` | The page in headless Chrome against a FAKE server: fails on any script error. |
 | `make fake` | Local server with no keys, on port 8080. |
 | `make fake-lan` | The same over self-signed HTTPS on 0.0.0.0:8080. |
 | `make run` | Local server against the real APIs (`DEEPGRAM_API_KEY`, `ANTHROPIC_API_KEY`, `users.txt`). |

@@ -15,6 +15,7 @@ web search, remember/forget tools) -> sentence cutter -> Deepgram TTS per senten
 
 ```bash
 make test        # go vet + go test -race
+make smoke       # the page in headless Chrome, FAKE server; run after any web/ change
 make fake        # no keys: fake STT, brain and audio (USERS=judge:test)
 make deploy      # cross-compile, push to the Sprite, restart the service
 make service     # (re)create the Sprite service with SERVICE_ENV (after env changes)

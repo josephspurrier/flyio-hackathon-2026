@@ -1,9 +1,13 @@
 # Local runs. On the Sprite, the service runs bin/voice with gateway URLs.
-.PHONY: build test fake fake-lan run deploy logs service
+.PHONY: build test smoke fake fake-lan run deploy logs service
 build:
 	go build -o bin/voice .
 test:
 	go vet ./... && go test -race ./...
+# The page in headless Chrome against a FAKE server on a free port: fails on
+# any script error or a part of the page that did not load (smoke/smoke.mjs).
+smoke: build
+	node smoke/smoke.mjs
 # No keys needed: fake transcript, fake reply, tone audio.
 fake: build
 	FAKE=1 USERS=judge:test ADDR=0.0.0.0:8080 ./bin/voice
