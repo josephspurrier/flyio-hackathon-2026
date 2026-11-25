@@ -792,7 +792,17 @@ function toggleSettings(open) {
   const on = open ?? el.settingsMenu.hidden;
   el.settingsMenu.hidden = !on;
   el.settings.setAttribute("aria-expanded", String(on));
-  if (on) loadBackup();
+  if (on) { loadBackup(); showVoiceNow(); }
+}
+
+// showVoiceNow names the voice and speed in use on the menu's link to the
+// Voice tab, so the menu says where those settings went.
+function showVoiceNow() {
+  const now = document.getElementById("voice-now");
+  if (typeof stData === "undefined" || !stData) { now.textContent = ""; return; }
+  const s = stData.settings || {}, id = s.voice || stData.voice;
+  const v = (stData.voices || []).find((x) => x.id === id);
+  now.textContent = (v ? v.name : id) + ", " + Number(s.speed || stData.speed || 1).toFixed(2) + "×";
 }
 
 // The Tigris backup's state, read each time Settings opens. Hidden when the

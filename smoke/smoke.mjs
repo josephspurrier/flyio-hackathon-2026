@@ -516,8 +516,19 @@ await sleep(500);
 await evaluate(`(() => { const r = document.getElementById("speed"); r.value = "0.9"; r.dispatchEvent(new Event("change")); })()`);
 await sleep(500);
 saved = (await (await call("/api/settings")).json()).settings;
-const vmenu = await evaluate(`({ pick: !!document.querySelector("#settings-menu #voice-pick"), talk: !!document.querySelector("#st-voice #interrupt"), local: localStorage.getItem("voice") })`);
-saved.voice === vopts.at(-1) && saved.speed === "0.9" && !vmenu.pick && vmenu.talk && !vmenu.local ? pass("voice and speed save to the account, in the Voice tab") : fail("voice: " + JSON.stringify({ saved, vmenu }));
+const vmenu = await evaluate(`({ link: document.querySelector("#settings-menu #voice-link")?.getAttribute("href"), pick: !!document.querySelector("#settings-menu #voice-pick"), talk: !!document.querySelector("#st-voice #interrupt"), local: localStorage.getItem("voice") })`);
+saved.voice === vopts.at(-1) && saved.speed === "0.9" && vmenu.link === "#/settings/voice" && !vmenu.pick && vmenu.talk && !vmenu.local ? pass("voice and speed save to the account, in the Voice tab") : fail("voice: " + JSON.stringify({ saved, vmenu }));
+const vquiet = await evaluate(`document.getElementById("voice-play").getAttribute("aria-pressed")`);
+// The sample may finish at once in FAKE mode, so record every state the
+// button passed through rather than looking once.
+await evaluate(`(() => { const b = document.getElementById("voice-play"); window.__play = []; new MutationObserver(() => window.__play.push(b.getAttribute("aria-pressed") + ":" + b.innerText.trim())).observe(b, { attributes: true, attributeFilter: ["aria-pressed"] }); b.click(); })()`);
+await sleep(400);
+const playing = await evaluate(`({ pressed: window.__play.includes("true:Stop") ? "true" : "false", label: window.__play.includes("true:Stop") ? "Stop" : JSON.stringify(window.__play), statusFirst: !!(document.getElementById("status").compareDocumentPosition(document.getElementById("settings-nav")) & Node.DOCUMENT_POSITION_FOLLOWING) })`);
+await evaluate(`(() => { const b = document.getElementById("voice-play"); if (b.getAttribute("aria-pressed") === "true") b.click(); })()`);
+await sleep(300);
+const stopped = await evaluate(`document.getElementById("voice-play").getAttribute("aria-pressed")`);
+vquiet === "false" && playing.pressed === "true" && playing.label === "Stop" && stopped === "false" && playing.statusFirst
+  ? pass("changing the voice plays nothing; Play and Stop control the sample; the status sits left of the tabs") : fail("play: " + JSON.stringify({ vquiet, playing, stopped }));
 // Model: conversations' model and effort.
 await evaluate(`location.hash = "#/settings/model"`);
 await sleep(500);

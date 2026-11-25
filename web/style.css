@@ -653,3 +653,10 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 .usage-table th { font-weight: 550; color: var(--muted); font-size: 12px; }
 .usage-table th:first-child, .usage-table td:first-child, .usage-table td.l, .usage-table th.l { text-align: left; }
 .usage-table td.none { text-align: left; color: var(--muted); }
+.st-play { display: inline-flex; align-items: center; gap: 8px; justify-self: start; color: var(--fg); }
+.st-play svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; }
+.st-play[aria-pressed="true"] svg { fill: currentColor; stroke: none; }
+.st-play .on, .st-play[aria-pressed="true"] .off { display: none; }
+.st-play[aria-pressed="true"] .on { display: inline; }
+#voice-now { font-weight: 400; color: var(--muted); margin-left: 4px; }
+#voice-link small span { color: var(--accent); font-weight: 600; }

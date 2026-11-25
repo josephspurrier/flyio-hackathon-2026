@@ -63,7 +63,9 @@ window, checks that a worker needs a project and cannot move, that there is no
 Workers section and each project has a +, that Board and Decisions search
 narrow as you type (Escape clears), that the name opens Settings, dark
 and blue apply and save, a prompt saves, the voice and speed save to the
-account from the Voice tab (and are gone from the composer's menu), a
+account from the Voice tab (and are gone from the composer's menu, which
+links there), changing the voice plays nothing while Play and Stop control
+a sample, the status pill sits left of the tabs, a
 model and effort save, Usage shows today's turns and a row per source and
 7 days, a daily turn limit makes the next turn a 429, and Memory is its own
 page with no tabs (`SHOTS` saves `settings-appearance-1400.png` and

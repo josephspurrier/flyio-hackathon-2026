@@ -80,6 +80,7 @@
     <button id="menu" class="icon-btn menu-btn" aria-label="Conversations" aria-controls="sidebar" aria-expanded="false"><svg><use href="#i-menu"/></svg></button>
     <h1 id="title" class="title">New conversation</h1>
     <span id="project-dots" class="wdots" hidden></span>
+    <div id="status" class="status" hidden><span class="dot"></span><span id="status-text"></span></div>
     <nav id="project-nav" class="seg" aria-label="Project views" hidden>
       <a href="#" data-view="chat">Leader</a>
       <a href="#" data-view="board">Board</a>
@@ -112,7 +113,6 @@
         <button type="button" class="btn danger wremove" id="worker-remove"><svg><use href="#i-trash"/></svg>Remove this worker</button>
       </div>
     </div>
-    <div id="status" class="status" hidden><span class="dot"></span><span id="status-text"></span></div>
   </header>
 
   <main id="scroll" class="scroll">
@@ -188,12 +188,15 @@
       <div class="st-field">
         <label for="voice-pick">Voice</label>
         <select id="voice-pick"></select>
-        <small>Every reply read aloud: conversations, Leaders and worker chats. Saved to your account. Plays a sample when changed.</small>
+        <small>Every reply read aloud: conversations, Leaders and worker chats. Saved to your account.</small>
       </div>
       <div class="st-field">
         <label for="speed" class="st-speed">Speed <output id="speed-out"></output></label>
         <input type="range" id="speed" min="0.7" max="1.5" step="0.05">
-        <small>Plays a sample when changed.</small>
+      </div>
+      <div class="st-field">
+        <button type="button" class="btn st-play" id="voice-play" aria-pressed="false" title="Read aloud"><svg><use href="#i-play"/></svg><span class="on">Stop</span><span class="off">Play a sample</span></button>
+        <small>Hear the voice and speed above.</small>
       </div>
       <label class="switch st-switch"><input type="checkbox" id="interrupt"><span class="track"></span>
         <span><strong>Let me talk over it</strong><small>Interrupt a reply by speaking. Use headphones, or it hears itself. Kept on this device only, since it depends on whether you wear headphones here.</small></span></label>
@@ -277,8 +280,8 @@
           <div class="menu-anchor">
             <button type="button" id="settings" class="icon-btn" title="Settings" aria-haspopup="true" aria-expanded="false"><svg><use href="#i-settings"/></svg></button>
             <div id="settings-menu" class="popover" hidden>
-              <a class="field menu-link" href="#/settings/voice"><strong>Voice settings</strong>
-                <small>The voice, its speed, and talking over a reply.</small></a>
+              <a class="field menu-link" id="voice-link" href="#/settings/voice"><strong>Voice <span id="voice-now"></span></strong>
+                <small>Change the voice, its speed and talking over a reply in Settings, Voice. <span aria-hidden="true">›</span></small></a>
               <label class="switch"><input type="checkbox" id="show-timings"><span class="track"></span>
                 <span><strong>Show timings</strong><small>Latency of each reply, under it.</small></span></label>
               <div class="field backup" id="backup" hidden>
@@ -291,7 +294,7 @@
         <button type="submit" id="send" class="send" aria-label="Send" disabled><svg><use href="#i-send"/></svg></button>
       </div>
     </form>
-    <p class="fineprint">Speech and replies go through Deepgram and Anthropic. Answers can be wrong.</p>
+    <p class="fineprint">Speech and replies use Deepgram and Anthropic. Data copied to Tigris for backup. Answers can be wrong.</p>
   </footer>
 </div>
 

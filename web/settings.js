@@ -289,17 +289,25 @@ function renderVoiceTab() {
   showSpeed();
 }
 
-vc.pick.addEventListener("change", async () => {
+// Changes save without playing anything; the Play button reads a sample
+// with what is saved, so it waits for a save still in flight.
+vc.saving = Promise.resolve();
+vc.pick.addEventListener("change", () => {
   const id = vc.pick.value;
-  await saveSettings((s) => { s.voice = id === stData.voice ? "" : id; }, vc.saved);
-  const name = vc.pick.selectedOptions[0].textContent.split(" · ")[0];
-  readAloud(`Hi, I'm ${name}. This is how I'll sound.`);
+  vc.saving = saveSettings((s) => { s.voice = id === stData.voice ? "" : id; }, vc.saved);
 });
 vc.speed.addEventListener("input", showSpeed);
-vc.speed.addEventListener("change", async () => {
+vc.speed.addEventListener("change", () => {
   const v = vc.speed.value;
-  await saveSettings((s) => { s.speed = Number(v) === Number(stData.speed) ? "" : v; }, vc.saved);
-  readAloud("This is how fast I'll talk.");
+  vc.saving = saveSettings((s) => { s.speed = Number(v) === Number(stData.speed) ? "" : v; }, vc.saved);
+});
+vc.play = $("voice-play");
+vc.play.addEventListener("click", async () => {
+  // readAloud turns the button into a stop button until the sample ends.
+  if (readingBtn === vc.play) { silence(); idleStatus(); return; }
+  await vc.saving;
+  const name = vc.pick.selectedOptions[0]?.textContent.split(" · ")[0] || "your voice";
+  readAloud(`Hi, I'm ${name}. This is how I'll sound, and how fast I'll talk.`, vc.play);
 });
 
 // ---- Model ----

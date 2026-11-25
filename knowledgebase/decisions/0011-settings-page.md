@@ -42,7 +42,10 @@ daily limits was added.
   for every reply read aloud (conversations, Leaders, worker chats); the
   server picks the query's (a preview), then Settings, then the hub's. A
   browser's old `localStorage` voice and speed are moved into Settings
-  once. "Let me talk over it" stays per device: it depends on whether you
+  once. Changing them plays nothing: a Play button reads a sample (and
+  becomes Stop while it plays). The chat's gear menu links here, naming
+  the voice and speed in use. The top bar's status pill sits left of the
+  tabs, so showing it never shifts them. "Let me talk over it" stays per device: it depends on whether you
   wear headphones there.
 - **Model tab:** conversations only (Haiku, Sonnet, Opus 5.5, or the
   hub's `MODEL`), effort low to high (or the hub's `EFFORT`). Effort stops
