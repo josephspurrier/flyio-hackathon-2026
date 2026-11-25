@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"strings"
 	"testing"
@@ -111,6 +112,24 @@ func TestWorkersEndToEnd(t *testing.T) {
 	if m := d.list(owner)[0].Mode; m != modeOff {
 		t.Fatalf("single mode did not turn off: %s", m)
 	}
+	// The worker's own history, for its page.
+	pg, err := d.page(owner, w.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]bool{}
+	for _, l := range pg.Log {
+		kinds[l.Kind] = true
+		if l.Project != p.ID || l.Ticket != "T-1" {
+			t.Fatalf("history line for another ticket: %+v", l)
+		}
+	}
+	if !kinds["ticket"] || !kinds["started"] || !kinds["done"] || pg.Log[0].Kind != "ticket" || pg.Log[0].Title == "" {
+		t.Fatalf("history %+v", pg.Log)
+	}
+	if _, err := d.page(owner, "worker-0000000000000000-1"); !errors.Is(err, errNoWorker) {
+		t.Fatalf("another user's worker: %v", err)
+	}
 
 	// The question path, on the second worker in continuous mode.
 	ld.chat(ctx, owner, p.ID, "Please ask first")
@@ -143,5 +162,21 @@ func TestWorkersEndToEnd(t *testing.T) {
 	}
 	if m := d.list(owner)[1].Mode; m != modeContinuous {
 		t.Fatalf("continuous turned to %s", m)
+	}
+	pg2, _ := d.page(owner, w2.Name)
+	var seq []string
+	for _, l := range pg2.Log {
+		if l.Kind == "ticket" || l.Kind == "question" || l.Kind == "answer" || l.Kind == "done" {
+			seq = append(seq, l.Kind)
+		}
+	}
+	if got := strings.Join(seq, " "); got != "ticket question answer done" {
+		t.Fatalf("second worker's history: %s", got)
+	}
+	if err := d.remove(owner, w2.Name); err != nil {
+		t.Fatal(err)
+	}
+	if h := d.history(owner, w2.Name); len(h) != 0 {
+		t.Fatalf("history kept after remove: %d", len(h))
 	}
 }

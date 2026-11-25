@@ -87,8 +87,20 @@ SDK models projects, tickets or decisions, so that is our own state.
   in the main view at `#/p/<id>/chat|board|decisions`. Chat is the
   Leader's conversation in the same log and composer as a normal chat
   (its tool actions as chips, a worker's news as an "Update" card); Board
-  (with the workers as a strip of pills) and Decisions are full pages, and
-  the topbar has the project's name, a dot per worker and the switch.
+  and Decisions are full pages, and the topbar has the project's name, a
+  dot per worker (a link to its page) and the switch.
+- **Worker pages:** workers sit in the sidebar under projects; each opens
+  at `#/w/<name>` with its conversation in the main log (the ticket as the
+  user's message, its text as replies, its commands folded as "Ran N
+  steps", a question card linking to Decisions, your answer, a Done card
+  with the commit) and a bar to choose its project and mode or remove it.
+  The hub keeps that history per worker in
+  `DATA_DIR/workers/log/<owner>/<name>.jsonl` (`workerlog.go`), written as
+  it sends tickets and answers and reads events, cut to the newest 400
+  lines past 1 MB, deleted with the worker, and not mirrored: the tickets
+  and commits are the record, this is the scrollback. The controls moved
+  here from a strip of pills on the Board, which mixed one worker's
+  settings into every project's page.
   Speech goes to `/api/turn?transcribe=1` for the text alone, then to the
   Leader, and the reply is read aloud unless the agent is muted. This
   replaced a dialog with tabs, which was too cramped for a board of six

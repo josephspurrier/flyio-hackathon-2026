@@ -12,7 +12,7 @@
 // It also checks web/errors.js end to end: it throws an error on purpose
 // and expects the server to log it as a page error.
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -58,6 +58,15 @@ const convId = turn.match(/"id":"([0-9a-f]{16})"/)?.[1];
 const proj = await (await call("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Smoke project" }) })).json();
 await call(`/api/projects/${proj.id}/leader`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "Plan a ticket" }) });
 
+// A worker (in FAKE mode a goroutine, not a Sprite) takes that ticket and
+// finishes it, so its page has a whole conversation to show.
+const json = { "Content-Type": "application/json" };
+const wkr = await (await call("/api/workers", { method: "POST", headers: json, body: "{}" })).json();
+await until("the worker to be ready", async () => (await (await call("/api/workers")).json()).find((w) => w.name === wkr.name)?.state === "ready");
+const setMode = await call("/api/workers/" + wkr.name, { method: "POST", headers: json, body: JSON.stringify({ mode: "single", project: proj.id }) });
+if (!setMode.ok) throw new Error("worker mode: " + await setMode.text());
+await until("the worker to finish its ticket", async () => (await (await call("/api/workers/" + wkr.name)).json()).log.some((l) => l.kind === "done"), 20000);
+
 // ---- Chrome ----
 if (!existsSync(CHROME)) throw new Error("no Chrome at " + CHROME + " (set CHROME)");
 const profile = mkdtempSync(join(tmpdir(), "smoke-chrome-"));
@@ -96,7 +105,10 @@ const STATE = `(() => { const $ = (id) => document.getElementById(id); const sho
   title: $("title")?.textContent || "", msgs: $("log")?.childElementCount || 0, empty: shown("empty"),
   nav: shown("project-nav"), board: shown("project-board"), decisions: shown("project-decisions"), create: shown("project-create"),
   composer: shown("composer-wrap"), columns: document.querySelectorAll("#project-board .column").length, chips: document.querySelectorAll("#log .lacts .chip").length,
-  placeholder: $("input")?.placeholder || "", hash: location.hash }; })()`;
+  placeholder: $("input")?.placeholder || "", hash: location.hash,
+  workers: $("workers-list")?.innerText || "", wbar: shown("worker-bar"), tickets: document.querySelectorAll("#log .msg.user .from").length,
+  dones: document.querySelectorAll("#log .msg.wdone").length, steps: document.querySelectorAll("#log .wtools").length,
+  wproject: $("worker-project")?.value || "", wmode: $("worker-mode")?.value || "", dotLinks: document.querySelectorAll("#project-dots a.wdot").length }; })()`;
 
 async function visit(name, hash, checks, width = 1400) {
   console.log(`${name} (${width}px)`);
@@ -110,15 +122,24 @@ async function visit(name, hash, checks, width = 1400) {
   if (!s) { fail(`${name}: the page did not answer`); return; }
   for (const [label, ok] of Object.entries(checks(s))) ok ? pass(label) : fail(`${name}: ${label} (${JSON.stringify(s)})`);
   if (pageErrors.length) fail(`${name}: script errors: ${pageErrors.join("; ")}`); else pass("no script errors");
+  // SHOTS=<folder> saves a screenshot of each page, to look at by eye.
+  if (process.env.SHOTS) {
+    const { result } = await cdp("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(process.env.SHOTS, `${name.replace(/\W+/g, "-")}-${width}.png`), Buffer.from(result.data, "base64"));
+  }
 }
 
-const always = (s) => ({ "avatar has the user's initial": s.avatar === "j", "conversation list loaded": s.list.includes("hello smoke"), "projects list loaded": s.projects.includes("Smoke project") });
+const always = (s) => ({ "avatar has the user's initial": s.avatar === "j", "conversation list loaded": s.list.includes("hello smoke"),
+  "projects list loaded": s.projects.includes("Smoke project"), "workers list loaded": s.workers.includes("Worker 1"), ...(s.hash.startsWith("#/w/") ? {} : { "no worker bar": !s.wbar }) });
 
 for (const width of [1400, 390]) {
   await visit("home", "", (s) => ({ ...always(s), "empty state shown": s.empty, "title is New conversation": s.title === "New conversation", "no project switch": !s.nav }), width);
   await visit("conversation link", `#/c/${convId}`, (s) => ({ ...always(s), "messages loaded": s.msgs >= 2, "title is the conversation's": s.title === "hello smoke" }), width);
   await visit("project chat", `#/p/${proj.id}/chat`, (s) => ({ ...always(s), "title is the project's": s.title === "Smoke project", "project switch shown": s.nav, "Leader chat loaded": s.msgs >= 2, "action chips shown": s.chips >= 1, "composer talks to the Leader": s.placeholder.includes("Leader") }), width);
-  await visit("project board", `#/p/${proj.id}/board`, (s) => ({ ...always(s), "board shown": s.board, "six columns": s.columns === 6, "composer shown": s.composer }), width);
+  await visit("project board", `#/p/${proj.id}/board`, (s) => ({ ...always(s), "board shown": s.board, "six columns": s.columns === 6, "composer shown": s.composer, "worker dots link to pages": s.dotLinks === 1 }), width);
+  await visit("worker page", `#/w/${wkr.name}`, (s) => ({ ...always(s), "title is Worker 1": s.title === "Worker 1", "worker bar shown": s.wbar, "composer hidden": !s.composer,
+    "no project switch": !s.nav, "ticket shown": s.tickets >= 1, "steps shown": s.steps >= 1, "done card shown": s.dones === 1,
+    "project chosen": s.wproject === proj.id, "mode off after one ticket": s.wmode === "off" }), width);
   await visit("project decisions", `#/p/${proj.id}/decisions`, (s) => ({ ...always(s), "decisions shown": s.decisions }), width);
   await visit("new project", "#/p/new", (s) => ({ ...always(s), "create form shown": s.create, "composer hidden": !s.composer }), width);
 }
@@ -133,6 +154,24 @@ await evaluate(`document.querySelector('#conversations a').click()`);
 await sleep(800);
 const left = await evaluate(STATE);
 left.title === "hello smoke" && !left.nav && !left.board && left.msgs >= 2 ? pass("conversation open, project views gone") : fail("leaving a project: " + JSON.stringify(left));
+pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
+
+// From a worker page to a project and back to a conversation: nothing of
+// the worker page is left over.
+console.log("worker page, then a project, then a conversation");
+pageErrors = [];
+await evaluate(`location.hash = "#/w/${wkr.name}"`);
+await sleep(1200);
+await evaluate(`document.querySelector('#projects-list a').click()`);
+await sleep(1200);
+let wp = await evaluate(STATE);
+wp.title === "Smoke project" && !wp.wbar && wp.nav && wp.composer ? pass("project opens from a worker page") : fail("worker to project: " + JSON.stringify(wp));
+await evaluate(`document.querySelector('#workers-list a').click()`);
+await sleep(1200);
+await evaluate(`document.querySelector('#conversations a').click()`);
+await sleep(1200);
+wp = await evaluate(STATE);
+wp.title === "hello smoke" && !wp.wbar && wp.composer && wp.dones === 0 ? pass("conversation opens from a worker page") : fail("worker to conversation: " + JSON.stringify(wp));
 pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
 
 // The back button and an edited address change only the hash.

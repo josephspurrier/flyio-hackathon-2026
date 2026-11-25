@@ -287,6 +287,18 @@ func (a *app) removeWorker(w http.ResponseWriter, r *http.Request, user string) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (a *app) getWorker(w http.ResponseWriter, r *http.Request, user string) {
+	if !a.needWorkers(w) {
+		return
+	}
+	p, err := a.workers.page(userHash(user), r.PathValue("name"))
+	if err != nil {
+		httpErr(w, err)
+		return
+	}
+	writeJSON(w, p)
+}
+
 func (a *app) setWorker(w http.ResponseWriter, r *http.Request, user string) {
 	if !a.needWorkers(w) {
 		return

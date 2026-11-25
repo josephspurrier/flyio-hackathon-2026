@@ -15,14 +15,14 @@ const pj = {
   list: $("projects-list"), badge: $("projects-count"), add: $("new-project"),
   page: $("project-page"), empty: $("project-empty"), nav: $("project-nav"), dots: $("project-dots"),
   del: $("project-delete"), create: $("project-create"), name: $("project-name"), brief: $("project-brief"),
-  error: $("project-error"), workers: $("project-workers"), board: $("project-board"),
+  error: $("project-error"), board: $("project-board"),
   decisions: $("project-decisions"), composer: $("composer-wrap"),
 };
 const COLUMNS = [["backlog", "Backlog"], ["ready", "Ready"], ["in_progress", "In progress"],
   ["blocked", "Blocked"], ["review", "Review"], ["done", "Done"]];
 const VIEWS = ["chat", "board", "decisions"];
 let projectId = "";      // the open project; "" when a conversation is open
-let view = "";           // chat, board, decisions, or new (the create form)
+let view = "";           // chat, board, decisions, new (the create form), or worker (workers.js)
 let projectList = [];
 let project = null;
 let pollTimer = 0;
@@ -87,6 +87,7 @@ function openProjectFromHash() {
 }
 
 async function openProject(id, v) {
+  if (view === "worker") leaveProject();
   closeDrawer();
   const same = id === projectId;
   if (!same) {
@@ -135,6 +136,7 @@ function newProject() {
 // before opening one.
 function leaveProject() {
   if (!projectId && !view) return;
+  if (view === "worker") leaveWorker();
   clearTimeout(pollTimer);
   projectId = "";
   view = "";
@@ -155,12 +157,13 @@ function showView() {
   const page = view === "board" || view === "decisions" || view === "new";
   el.scroll.hidden = page;
   pj.page.hidden = !page;
-  pj.composer.hidden = view === "new";
+  pj.composer.hidden = view === "new" || view === "worker";
+  wk.bar.hidden = view !== "worker";
   pj.nav.hidden = pj.dots.hidden = pj.del.hidden = !inProject;
   pj.create.hidden = view !== "new";
-  pj.workers.hidden = pj.board.hidden = view !== "board";
+  pj.board.hidden = view !== "board";
   pj.decisions.hidden = view !== "decisions";
-  if (inProject || view === "new") showEmpty(false);
+  if (inProject || view === "new" || view === "worker") showEmpty(false);
   pj.empty.hidden = !(inProject && view === "chat" && project && !project.leader?.length && !leaderBusy);
   for (const a of pj.nav.querySelectorAll("a")) {
     a.href = `#/p/${projectId}/${a.dataset.view}`;
@@ -178,7 +181,7 @@ function render() {
   pj.nav.querySelector('[data-view="decisions"] .count').textContent = waiting ? String(waiting) : "";
   renderDots();
   if (view === "chat") renderChat();
-  if (view === "board") { renderWorkers(); renderBoard(); }
+  if (view === "board") renderBoard();
   if (view === "decisions") renderDecisions();
   showView();
 }
@@ -203,63 +206,12 @@ function renderDots() {
   pj.dots.replaceChildren();
   if (!project.workers_on) return;
   for (const w of [...project.workers].sort((a, b) => a.slot - b.slot)) {
-    const d = make("span", "wdot " + workerClass(w));
-    d.title = `Worker ${w.slot}: ${workerState(w)}`;
+    const d = make("a", "wdot " + workerClass(w));
+    d.href = "#/w/" + w.name;
+    d.title = `Worker ${w.slot}: ${workerState(w)}. Open its page`;
+    d.setAttribute("aria-label", d.title);
+    d.addEventListener("click", (e) => { e.preventDefault(); openWorker(w.name); });
     pj.dots.append(d);
-  }
-}
-
-function renderWorkers() {
-  pj.workers.replaceChildren();
-  if (!project.workers_on) {
-    pj.workers.append(make("p", "hint", "Workers are not set up on this server, so tickets wait on the board."));
-    return;
-  }
-  const bySlot = Object.fromEntries(project.workers.map((w) => [w.slot, w]));
-  for (const slot of [1, 2]) {
-    const w = bySlot[slot];
-    const pill = make("div", "wpill");
-    if (!w) {
-      const add = make("button", "btn", `Add worker ${slot}`);
-      add.title = "Start a Sprite for this worker (takes about a minute)";
-      add.addEventListener("click", async () => {
-        add.disabled = true;
-        try { await post("/api/workers", {}); } catch (e) { pjError(e.message); }
-        refresh();
-      });
-      pill.append(add);
-      pj.workers.append(pill);
-      continue;
-    }
-    const st = make("span", "wstate", workerState(w));
-    if (w.error) st.title = w.error;
-    pill.append(make("span", "wdot " + workerClass(w)), make("strong", "", "Worker " + slot), st);
-    const sel = make("select");
-    sel.setAttribute("aria-label", `Worker ${slot} mode`);
-    for (const [v, t] of [["off", "Off"], ["single", "One ticket, then off"], ["continuous", "Keep taking tickets"]]) {
-      const o = make("option", "", t);
-      o.value = v;
-      sel.append(o);
-    }
-    sel.value = w.project === project.id || w.mode === "off" ? w.mode : "off";
-    sel.disabled = w.state !== "ready";
-    sel.addEventListener("change", async () => {
-      try { await post("/api/workers/" + encodeURIComponent(w.name), { mode: sel.value, project: project.id }); }
-      catch (e) { pjError(e.message); }
-      refresh();
-    });
-    const rm = make("button", "icon-btn");
-    rm.title = "Remove this worker (deletes its Sprite)";
-    rm.setAttribute("aria-label", rm.title);
-    rm.append(icon("trash"));
-    rm.addEventListener("click", async () => {
-      if (!confirm(`Remove worker ${slot}? Its Sprite is deleted; a ticket it is on goes back to ready.`)) return;
-      try { await pjCall("/api/workers/" + encodeURIComponent(w.name), { method: "DELETE" }); }
-      catch (e) { pjError(e.message); }
-      refresh();
-    });
-    pill.append(sel, rm);
-    pj.workers.append(pill);
   }
 }
 
@@ -423,7 +375,7 @@ function richText(text) {
 function addPost(x) {
   if (x.from === "user") return addMessage("user", x.text);
   const m = addMessage(x.from === "leader" ? "bot" : "event", "");
-  if (x.from === "event") m.body.append(make("span", "from", "Update"));
+  if (x.from === "event") m.body.prepend(make("span", "from", "Update"));
   m.textEl.replaceWith(richText(x.text));
   if (x.actions?.length) {
     const row = make("div", "lacts");

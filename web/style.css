@@ -308,15 +308,29 @@ body.login button:hover { background: color-mix(in srgb, var(--accent) 88%, #000
 .project-create .hint { margin: 0 0 6px; }
 .project-create textarea { resize: vertical; }
 .project-create .btn { justify-self: start; }
-.wstrip { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 20px 0; }
-.wstrip > .hint { margin: 0; }
-.wpill { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; border: 1px solid var(--line);
-  border-radius: 999px; background: var(--panel); font-size: 13.5px; min-width: 0; }
-.wpill:has(> .btn:only-child) { padding: 0; border: 0; background: none; }
-.wpill .btn { border-radius: 999px; }
-.wpill .wstate { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
-.wpill select { padding: 3px 8px; font-size: 13px; border-radius: 999px; }
-.wpill .icon-btn { width: 28px; height: 28px; }
+/* Workers: the sidebar rows and each worker's page (workers.js). */
+.workers-list .conv a { display: flex; align-items: center; gap: 8px; }
+.workers-list .wname { flex: none; }
+.workers-list .wsub { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.wdot { display: inline-block; }
+.wdots a.wdot { width: 10px; height: 10px; }
+.wbar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  max-width: 760px; margin: 0 auto; padding: 12px 20px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.wbar select { font: inherit; font-size: 13.5px; color: inherit; padding: 5px 10px; border: 1px solid var(--line);
+  border-radius: 999px; background: var(--panel); max-width: 100%; }
+.wbar-state { display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--fg-2); margin-right: auto; min-width: 0; }
+.wbar .werr { color: var(--err); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.wbar .page-error { flex-basis: 100%; margin: 0; }
+@media (max-width: 600px) { .wbar-state { flex-basis: 100%; } .wbar select { flex: 1; min-width: 0; } }
+.msg.user .from { display: block; margin-bottom: 4px; }
+.msg.wtools .body { padding-top: 0; }
+.msg.wtools summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 4px 0; }
+.wtool-list { display: grid; gap: 4px; margin-top: 4px; }
+.wtool-list code { display: block; font-size: 12.5px; padding: 4px 8px; border-radius: 6px; background: var(--panel);
+  overflow-wrap: anywhere; white-space: pre-wrap; }
+.msg.wquestion .body { border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
+.msg.wquestion .btn { display: inline-block; margin-top: 8px; text-decoration: none; }
+.msg.wdone .body { border-color: color-mix(in srgb, var(--ok) 50%, var(--line)); }
 .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(170px, 1fr); gap: 10px; padding: 12px 20px 20px;
   overflow-x: auto; flex: 1; align-items: start; }
 .board > .hint, .decisions > .hint { grid-column: 1 / -1; }
@@ -350,6 +364,8 @@ body.login button:hover { background: color-mix(in srgb, var(--accent) 88%, #000
 .dreply textarea { flex: 1; min-width: 0; resize: vertical; }
 /* The Leader's chat uses the conversation log: replies are .msg.bot, a
    worker's news is an update card, and tool actions are chips. */
+/* Cards start where the replies' text does, not under the logo column. */
+.msg.event { padding-left: 40px; }
 .msg.event .body { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
   padding: 10px 14px; font-size: 13.5px; color: var(--fg-2); display: grid; gap: 4px; }
 .msg code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; background: var(--panel);

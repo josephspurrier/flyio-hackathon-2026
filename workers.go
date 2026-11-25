@@ -77,6 +77,7 @@ type drivers struct {
 	leader   leader
 	mirror   *mirror
 	mu       sync.Mutex // the worker files
+	logMu    sync.Mutex // the workers' histories (workerlog.go)
 	kick     chan struct{}
 	poll     time.Duration
 }
@@ -236,6 +237,9 @@ func (d *drivers) remove(owner, name string) error {
 			return nil
 		})
 	}
+	d.logMu.Lock()
+	os.Remove(d.logPath(owner, name))
+	d.logMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	return d.api.destroy(ctx, name)
@@ -365,6 +369,7 @@ func (d *drivers) follow(ctx context.Context, owner string, w *workerRec) error 
 // apply records one event on its ticket. A finished or failed ticket goes
 // to the Leader; a question becomes a decision for the user.
 func (d *drivers) apply(owner string, w *workerRec, e worker.Event) {
+	d.note(owner, w.Name, wlogLine{At: e.At, Kind: e.Kind, Project: w.Project, Ticket: e.Ticket, Text: e.Text, Commit: e.Commit})
 	var tell string
 	d.projects.update(owner, w.Project, func(p *project) error {
 		t := p.ticket(e.Ticket)
@@ -456,6 +461,11 @@ func (d *drivers) assign(ctx context.Context, owner string, w *workerRec) error 
 		})
 		return err
 	}
+	text := msg.Body
+	if msg.Notes != "" {
+		text += "\n\nSent back after review: " + msg.Notes
+	}
+	d.note(owner, w.Name, wlogLine{Kind: "ticket", Project: w.Project, Ticket: msg.Ticket, Title: msg.Title, Text: text})
 	_, err = d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
 		for _, x := range ws {
 			if x.Name == w.Name {
@@ -498,5 +508,9 @@ func (d *drivers) answer(owner, projectID, ticketID, text string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	return d.send(ctx, holder, worker.Message{Kind: "answer", Ticket: ticketID, Answer: text})
+	if err := d.send(ctx, holder, worker.Message{Kind: "answer", Ticket: ticketID, Answer: text}); err != nil {
+		return err
+	}
+	d.note(owner, holder, wlogLine{Kind: "answer", Project: projectID, Ticket: ticketID, Text: text})
+	return nil
 }

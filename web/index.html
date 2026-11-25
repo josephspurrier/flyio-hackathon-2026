@@ -54,6 +54,9 @@
     <div class="side-head"><span>Projects</span><span id="projects-count" class="count alert"></span>
       <button id="new-project" class="icon-btn" title="New project" aria-label="New project"><svg><use href="#i-plus"/></svg></button></div>
     <nav id="projects-list" class="projects-list" aria-label="Projects"></nav>
+    <div id="workers-head" class="side-head"><span>Workers</span>
+      <button id="new-worker" class="icon-btn" title="Add a worker (starts a Sprite, about a minute)" aria-label="Add a worker"><svg><use href="#i-plus"/></svg></button></div>
+    <nav id="workers-list" class="workers-list" aria-label="Workers"></nav>
     <div class="side-head"><span>Conversations</span></div>
     <nav id="conversations" class="conversations"></nav>
   </div>
@@ -82,6 +85,17 @@
   </header>
 
   <main id="scroll" class="scroll">
+    <div id="worker-bar" class="wbar" hidden>
+      <span id="worker-state" class="wbar-state"></span>
+      <select id="worker-project" aria-label="Project this worker takes tickets from"></select>
+      <select id="worker-mode" aria-label="Mode">
+        <option value="off">Off</option>
+        <option value="single">One ticket, then off</option>
+        <option value="continuous">Keep taking tickets</option>
+      </select>
+      <button type="button" class="icon-btn" id="worker-remove" title="Remove this worker (deletes its Sprite)" aria-label="Remove this worker"><svg><use href="#i-trash"/></svg></button>
+      <p id="worker-error" class="page-error" hidden></p>
+    </div>
     <div id="empty" class="empty">
       <span class="logo big" aria-hidden="true"><svg><use href="#i-wave"/></svg></span>
       <h2>How can I help?</h2>
@@ -110,7 +124,6 @@
       <textarea id="project-brief" rows="3" maxlength="2000" placeholder="What it is (optional; you can tell the Leader instead)" aria-label="Brief"></textarea>
       <button type="submit" class="btn primary">Create</button>
     </form>
-    <div id="project-workers" class="wstrip" hidden></div>
     <div id="project-board" class="board" hidden></div>
     <div id="project-decisions" class="decisions" hidden></div>
   </main>
@@ -180,5 +193,6 @@
 <template id="tpl-thinking"><span class="typing" aria-label="Thinking"><i></i><i></i><i></i></span></template>
 <script src="/app.js" defer></script>
 <script src="/projects.js" defer></script>
+<script src="/workers.js" defer></script>
 </body>
 </html>

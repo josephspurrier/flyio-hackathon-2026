@@ -23,13 +23,14 @@ make smoke   # headless Chrome against a FAKE server; needs Chrome and node
 `smoke/smoke.mjs` starts its own FAKE server (fresh data folder, free
 port) and headless Chrome (fresh profile), opens home, a conversation
 link, and a project's Chat, Board, Decisions and New project at desktop
-and phone widths, leaves a project from the sidebar, changes the hash in
-place, and fails on any script error or a part that did not load. It
+and phone widths, adds a worker that finishes a ticket and opens its
+page, leaves a project and a worker page from the sidebar, changes the
+hash in place, and fails on any script error or a part that did not load. It
 also throws an error in the page on purpose and expects the server to log
 it (see Page errors). It exists because a start-up error (127d1c3) left
 the conversation list empty and the Go tests never run the page; with
 that bug put back it fails 64 checks. `CHROME=` overrides the browser's
-path. Run it with every change under `web/`.
+path; `SHOTS=<folder>` saves a screenshot of each page. Run it with every change under `web/`.
 
 ## Page errors in the log
 

@@ -36,9 +36,11 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
 - **Projects that build software.** Start a project from the sidebar,
   tell its Leader (Claude) what you want, typed or spoken, and it splits
   the work into tickets and answers out loud. The Board and Decisions are
-  full pages beside the Leader's chat. Add up to two workers,
-  each its own Sprite, set them to take one ticket or keep going, and they
-  write the code and push it to a GitHub repo. A worker that needs you asks
+  full pages beside the Leader's chat. Add up to two workers from the
+  sidebar, each its own Sprite, set them to take one ticket or keep going,
+  and they write the code and push it to a GitHub repo. Each worker has its
+  own page with its whole conversation: the tickets it got, what it said,
+  the commands it ran, its questions and your answers, and the commit. A worker that needs you asks
   a decision (the badge counts them); the Leader reviews finished work and
   approves it or sends it back.
 - **No keys on the server.** Anthropic, Deepgram and Tigris are reached
@@ -119,6 +121,9 @@ What is next: [knowledgebase/backlog](knowledgebase/backlog/backlog.md).
 | `mirror.go` | Background backup to Tigris. |
 | `projects.go`, `projects_api.go` | Projects, tickets and decisions, and their routes. |
 | `leader.go` | The Leader: ticket and decision tools, no file or shell tools. |
+| `workerlog.go` | Each worker's history, for its page (`GET /api/workers/{name}`). |
+| `clienterror.go`, `web/errors.js` | Page errors sent to the server and logged as `page error`. |
+| `smoke/smoke.mjs` | `make smoke`: the page in headless Chrome against a FAKE server. |
 | `workers.go`, `sprites.go` | Creates and drives worker Sprites; the Sprites API and its local stand-in. |
 | `worker/`, `cmd/worker` | The worker program: inbox, tool loop, git push. |
 | `auth.go`, `tls.go` | Logins, limits, self-signed HTTPS. |
