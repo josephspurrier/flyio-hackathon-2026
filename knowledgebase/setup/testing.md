@@ -28,6 +28,13 @@ another message is dropped, that one naming the run ends it as `stopped`
 within a poll with no `sleep 59.71` left running (the process group is
 killed, background children included), and that a stop written before a
 message starts (a hung worker restarted) ends it without running it.
+
+Declined replies: `TestChatRefusal` (`worker/worker_test.go`) sends a
+chat the fake model refuses ("refuse" in the message) and checks it ends
+as an `error` naming the category with nothing saved to `chat.json`.
+`TestRefold` reads ticket notes saved in the old shape (steps in the
+assistant turn) and checks they come back with the steps in the user
+turn; the resume test checks new notes are written that way.
 `TestStopResume` (`worker/worker_test.go`) stops a ticket mid-command
 (a title with "sleep") with a file left half written, checks the run is
 saved, runs another ticket in between (the half-done file goes into a

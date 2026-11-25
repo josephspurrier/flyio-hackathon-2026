@@ -474,6 +474,9 @@ func (w *worker) loop(ctx context.Context, m Message, repo string, msgs []anthro
 		}
 		spent += msg.Usage.OutputTokens
 		w.emit(Event{Kind: "usage", Ticket: m.Ticket, Tokens: spent})
+		if err := Refused(msg); err != nil {
+			return Event{}, err
+		}
 		msgs = append(msgs, msg.ToParam())
 		var results []anthropic.ContentBlockParamUnion
 		askID, question, summary, finished := "", "", "", false
@@ -573,6 +576,29 @@ func answerAll(msg *anthropic.Message, results []anthropic.ContentBlockParamUnio
 	return results
 }
 
+// RefusalError is a reply the API declined: a normal 200 with
+// stop_reason "refusal", no content, and a category. Unchecked, one reads
+// as an empty reply: a worker's chat once answered "Hello" with nothing at
+// all, and saving that empty turn would have kept the cause in every later
+// call of that chat.
+type RefusalError struct{ Category string }
+
+func (e *RefusalError) Error() string {
+	if e.Category == "" {
+		return "the model declined to answer"
+	}
+	return "the model declined to answer (" + e.Category + ")"
+}
+
+// Refused is the reply's refusal as an error, or nil. Callers check it
+// before reading the content, and do not save the turn when it is set.
+func Refused(msg *anthropic.Message) error {
+	if msg == nil || msg.StopReason != anthropic.StopReasonRefusal {
+		return nil
+	}
+	return &RefusalError{Category: string(msg.StopDetails.Category)}
+}
+
 func lastText(msg *anthropic.Message) string {
 	for i := len(msg.Content) - 1; i >= 0; i-- {
 		if t, ok := msg.Content[i].AsAny().(anthropic.TextBlock); ok && strings.TrimSpace(t.Text) != "" {
@@ -663,6 +689,14 @@ type chatState struct {
 // says what the ticket was, the steps taken and how it ended. A stopped
 // ticket keeps its full conversation besides (state/<ticket>.json), and
 // the hub sends the next thing the user says to it as a resume, not here.
+//
+// The steps go in the user turn, as a record handed to the model, and the
+// assistant turn holds only how the run ended. Measured 2026-11-25 on
+// Sonnet 5.5: with the steps written as the assistant's own text, a chat
+// that held two such notes was declined as "reasoning_extraction" on every
+// try (a replayed trace of the model's own steps looks like a request to
+// reproduce its reasoning), while the same history with the steps moved to
+// the user turn, or left out, was answered every time (3 of 3 each).
 const (
 	trailLine  = 300 // a step's text in the note
 	trailSteps = 40  // the newest steps kept
@@ -694,15 +728,17 @@ func (w *worker) noteTicket(m Message, last Event) {
 		}
 		fmt.Fprintf(&ask, "[About ticket %s %q, which you were stopped on.] %s", m.Ticket, title, clip(said, noteBody))
 	}
+	if len(trail) > 0 {
+		ask.WriteString("\n\n" + stepsHeader + "\n")
+		if len(trail) > trailSteps {
+			fmt.Fprintf(&ask, "(%d earlier steps left out)\n", len(trail)-trailSteps)
+			trail = trail[len(trail)-trailSteps:]
+		}
+		for _, t := range trail {
+			ask.WriteString("- " + t + "\n")
+		}
+	}
 	var did strings.Builder
-	did.WriteString("[My notes on the ticket run.]\n")
-	if len(trail) > trailSteps {
-		fmt.Fprintf(&did, "(%d earlier steps left out)\n", len(trail)-trailSteps)
-		trail = trail[len(trail)-trailSteps:]
-	}
-	for _, t := range trail {
-		did.WriteString("- " + t + "\n")
-	}
 	switch last.Kind {
 	case "done":
 		fmt.Fprintf(&did, "Finished and pushed (commit %s): %s", last.Commit, last.Text)
@@ -719,13 +755,52 @@ func (w *worker) noteTicket(m Message, last Event) {
 		json.Unmarshal(b, &st)
 	}
 	st.Turns = append(st.Turns, []anthropic.MessageParam{
-		anthropic.NewUserMessage(anthropic.NewTextBlock(ask.String())),
+		anthropic.NewUserMessage(anthropic.NewTextBlock(strings.TrimRight(ask.String(), "\n"))),
 		anthropic.NewAssistantMessage(anthropic.NewTextBlock(did.String())),
 	})
 	st.Turns = st.Turns[max(0, len(st.Turns)-chatTurns):]
 	b, _ := json.Marshal(st)
 	os.MkdirAll(filepath.Dir(p), 0o700)
 	os.WriteFile(p, b, 0o600)
+}
+
+// stepsHeader opens the steps of a ticket run in its note's user turn.
+const stepsHeader = "[The steps that run took, from the worker's log.]"
+
+// oldNotes opened the assistant turn of a note written before the steps
+// moved to the user turn (see noteTicket).
+const oldNotes = "[My notes on the ticket run.]\n"
+
+// refold rewrites a note in the old shape into the new one as the chat is
+// read, so a worker whose chat.json already holds such notes is answered
+// again without losing them. Any other turn comes back as it was.
+func refold(turn []anthropic.MessageParam) []anthropic.MessageParam {
+	if len(turn) != 2 || turn[0].OfUser == nil || turn[1].OfAssistant == nil ||
+		len(turn[0].OfUser.Content) != 1 || len(turn[1].OfAssistant.Content) != 1 {
+		return turn
+	}
+	u, a := turn[0].OfUser.Content[0].OfText, turn[1].OfAssistant.Content[0].OfText
+	if u == nil || a == nil || !strings.HasPrefix(a.Text, oldNotes) {
+		return turn
+	}
+	body := strings.TrimPrefix(a.Text, oldNotes)
+	end := len(body)
+	for _, p := range []string{"Finished and pushed", "Paused to ask the user", "The user stopped me", "It ended with an error"} {
+		if k := strings.LastIndex(body, "\n"+p); k >= 0 && k < end {
+			end = k
+		} else if strings.HasPrefix(body, p) {
+			end = 0
+		}
+	}
+	steps, outcome := strings.TrimSpace(body[:end]), strings.TrimSpace(body[end:])
+	ask := u.Text
+	if steps != "" {
+		ask += "\n\n" + stepsHeader + "\n" + steps
+	}
+	return []anthropic.MessageParam{
+		anthropic.NewUserMessage(anthropic.NewTextBlock(ask)),
+		anthropic.NewAssistantMessage(anthropic.NewTextBlock(outcome)),
+	}
 }
 
 func (w *worker) chat(ctx context.Context, m Message, repo string) (Event, error) {
@@ -739,7 +814,7 @@ func (w *worker) chat(ctx context.Context, m Message, repo string) (Event, error
 	}
 	var msgs []anthropic.MessageParam
 	for _, t := range st.Turns {
-		msgs = append(msgs, t...)
+		msgs = append(msgs, refold(t)...)
 	}
 	start := len(msgs)
 	text := m.Text
@@ -757,6 +832,11 @@ func (w *worker) chat(ctx context.Context, m Message, repo string) (Event, error
 		}
 		spent += msg.Usage.OutputTokens
 		w.emit(Event{Kind: "usage", Chat: m.Chat, Tokens: spent})
+		if err := Refused(msg); err != nil {
+			// Not saved: the turn is dropped, so the next message is sent
+			// without it.
+			return Event{}, err
+		}
 		msgs = append(msgs, msg.ToParam())
 		var results []anthropic.ContentBlockParamUnion
 		for _, block := range msg.Content {
@@ -941,6 +1021,10 @@ func (f *fakeModel) chat(msgs []anthropic.MessageParam) (*anthropic.Message, err
 	}
 	if i := strings.LastIndex(said, "\n\n"); i >= 0 {
 		said = said[i+2:]
+	}
+	if strings.Contains(said, "refuse") {
+		var m anthropic.Message
+		return &m, json.Unmarshal([]byte(`{"id":"msg_fake","type":"message","role":"assistant","model":"fake","content":[],"stop_reason":"refusal","stop_details":{"type":"refusal","category":"reasoning_extraction"},"usage":{"input_tokens":1,"output_tokens":0}}`), &m)
 	}
 	last := msgs[len(msgs)-1].OfUser
 	var content, stop string

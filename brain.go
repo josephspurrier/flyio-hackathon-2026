@@ -8,6 +8,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+	"github.com/josephspurrier/flyio-hackathon-2026/worker"
 )
 
 const systemPrompt = `You are a voice assistant. Everything you write is spoken aloud by a text-to-speech voice, and what the user says reaches you as a speech-to-text transcript.
@@ -204,6 +205,11 @@ func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, yo
 		// Counted even when the round failed: its input was still paid for.
 		you.spend(&msg)
 		if err := stream.Err(); err != nil {
+			return strings.TrimSpace(full.String()), err
+		}
+		// A declined reply has no text: returned as an error, the page says
+		// so instead of showing nothing, and the turn is not saved.
+		if err := worker.Refused(&msg); err != nil {
 			return strings.TrimSpace(full.String()), err
 		}
 		if msg.StopReason != anthropic.StopReasonToolUse {

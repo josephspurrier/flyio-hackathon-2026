@@ -82,6 +82,10 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   and it carries on from the step it was on, or set it ready on the board.
   Every ticket run also leaves a note in the worker's chat memory, so a
   chat afterwards knows what each ticket did.
+- **A declined reply says so.** When the model declines to answer
+  (`stop_reason: refusal`) in a chat, a Leader turn or a worker, the page
+  shows the reason instead of an empty reply, and the turn is not saved,
+  so the next message is not sent with whatever caused it.
 - **Workers stay awake while they work.** A Sprite pauses about 30 s
   after its last activity, and running commands and model calls do not
   count. Each run holds its worker Sprite up with the Sprites Tasks API,

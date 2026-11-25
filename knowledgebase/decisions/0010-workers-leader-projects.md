@@ -201,7 +201,18 @@ SDK models projects, tickets or decisions, so that is our own state.
   - Every ticket run leaves a note in `state/chat.json`: a turn with the
     ticket, its steps (the newest 40, each clipped) and how it ended, so
     a chat about it later knows what was done. The chat prompt says these
-    notes are its own ticket work.
+    notes are its own ticket work. The steps go in the note's user turn,
+    under "[The steps that run took, from the worker's log.]", and the
+    assistant turn holds only how the run ended: written as the
+    assistant's own text, the steps got every later chat declined (see
+    Evidence). Notes saved in the old shape are rewritten as the chat is
+    read (`refold`), so an affected worker answers again with its memory
+    intact.
+  - A reply the API declines (`stop_reason: refusal`, no content) is an
+    error everywhere a model is called: the worker's chat and ticket
+    loops, the Leader and the hub's chat (`worker.Refused`). The page
+    shows the category, and the turn is not saved, so the next message
+    goes without it. Unchecked, it read as an empty reply and was saved.
   - The stopped ticket's changes stay in the checkout. A different ticket
     starting first stashes them as `wip-<ticket>` (the plain reset would
     lose them), and the resume pops that stash on a fresh main.
@@ -411,6 +422,17 @@ SDK models projects, tickets or decisions, so that is our own state.
   clicked right after +). `remove` ran before `setup` had created the
   Sprite; `setup` now deletes the Sprite when the worker is gone by the
   time it finishes (`TestRemoveWhileSettingUp`).
+- **The empty reply, 2026-11-25, Sonnet 5.5:** a worker answered
+  "Hello" with nothing: `stop_reason: refusal`, category
+  `reasoning_extraction`, 0 output tokens. Replaying its `chat.json` on
+  the worker gave the same refusal at every effort, with and without
+  tools, and with the one replayed thinking block stripped. "Hello" alone
+  was answered. Any one note was fine; two notes with their steps written
+  as the assistant's text (a "Continue" run and a ticket run) were
+  declined. With only the outcome in the assistant turn, or the steps
+  moved to the user turn, the full history was answered, 3 of 3 each,
+  against 3 of 3 refusals as it was. A replayed trace of the model's own
+  steps reads like a request to reproduce its reasoning.
 - `TestWorkersEndToEnd` (`go test -race`) runs the whole loop in FAKE mode
   with real git: two workers, the third refused, single mode turning off,
   a question, the user's answer, the Leader resolving it, the worker

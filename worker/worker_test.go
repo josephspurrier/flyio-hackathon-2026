@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
 )
 
 // bareRepo makes a bare repository with one commit on main, as GitHub has.
@@ -261,6 +263,71 @@ func TestStopResume(t *testing.T) {
 	}
 	if !strings.Contains(string(mustJSON(cs.Turns[2])), "continue") {
 		t.Errorf("the resume note lacks what the user said: %s", mustJSON(cs.Turns[2]))
+	}
+	// The steps ride in the user turn; the assistant turn is the outcome
+	// alone (see noteTicket for the refusal this avoids).
+	for i, turn := range cs.Turns {
+		u, a := string(mustJSON(turn[0])), string(mustJSON(turn[1]))
+		if strings.Contains(a, "- tool:") || strings.Contains(a, "My notes") {
+			t.Errorf("note %d: steps in the assistant turn: %s", i, a)
+		}
+		if !strings.Contains(u, stepsHeader) || !strings.Contains(u, "- tool:") {
+			t.Errorf("note %d: no steps in the user turn: %s", i, u)
+		}
+	}
+}
+
+// A note saved in the old shape (steps in the assistant turn) is read in
+// the new one, from chat.json as the worker reads it; other turns pass.
+func TestRefold(t *testing.T) {
+	raw := `[[{"role":"user","content":[{"type":"text","text":"Ticket T-9 \"Errors\""}]},` +
+		`{"role":"assistant","content":[{"type":"text","text":"[My notes on the ticket run.]\n- tool: $ ls\n- text: Looks fine.\nFinished and pushed (commit abc): Done it.\nTwo lines."}]}],` +
+		`[{"role":"user","content":[{"type":"text","text":"Continue"}]},` +
+		`{"role":"assistant","content":[{"type":"text","text":"[My notes on the ticket run.]\nIt ended with an error: boom"}]}],` +
+		`[{"role":"user","content":[{"type":"text","text":"Hello"}]},{"role":"assistant","content":[{"type":"text","text":"Hi."}]}]]`
+	var turns [][]anthropic.MessageParam
+	if err := json.Unmarshal([]byte(raw), &turns); err != nil {
+		t.Fatal(err)
+	}
+	type want struct{ user, assistant string }
+	for i, w := range []want{
+		{"Ticket T-9 \"Errors\"\n\n" + stepsHeader + "\n- tool: $ ls\n- text: Looks fine.", "Finished and pushed (commit abc): Done it.\nTwo lines."},
+		{"Continue", "It ended with an error: boom"},
+		{"Hello", "Hi."},
+	} {
+		got := refold(turns[i])
+		u, a := got[0].OfUser.Content[0].OfText.Text, got[1].OfAssistant.Content[0].OfText.Text
+		if u != w.user || a != w.assistant {
+			t.Errorf("turn %d:\nuser %q\nwant %q\nassistant %q\nwant %q", i, u, w.user, a, w.assistant)
+		}
+	}
+}
+
+// A declined chat reply is an error the page shows, and the turn is not
+// saved: the next message is sent without it.
+func TestChatRefusal(t *testing.T) {
+	bare, dir := bareRepo(t), t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		Run(ctx, Config{Dir: dir, RepoURL: bare, Fake: true, Out: io.Discard, Poll: 20 * time.Millisecond})
+		close(done)
+	}()
+	defer func() { cancel(); <-done }()
+	time.Sleep(50 * time.Millisecond)
+
+	put(t, dir, "1-c.json", Message{Kind: "chat", Chat: "c-1", Text: "hello"})
+	put(t, dir, "2-c.json", Message{Kind: "chat", Chat: "c-2", Text: "please refuse"})
+	ev := events(t, dir, 2)
+	if len(ev) != 2 || ev[0].Kind != "replied" || ev[1].Kind != "error" || ev[1].Chat != "c-2" ||
+		!strings.Contains(ev[1].Text, "declined") || !strings.Contains(ev[1].Text, "reasoning_extraction") {
+		t.Fatalf("got %+v", ev)
+	}
+	var cs chatState
+	b, _ := os.ReadFile(filepath.Join(dir, "state", "chat.json"))
+	json.Unmarshal(b, &cs)
+	if len(cs.Turns) != 1 || strings.Contains(string(b), "refuse") {
+		t.Fatalf("the declined turn was saved: %s", b)
 	}
 }
 

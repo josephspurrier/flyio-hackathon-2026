@@ -13,6 +13,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+	"github.com/josephspurrier/flyio-hackathon-2026/worker"
 )
 
 // The Leader (ADR 0010) is one persistent conversation per project. It
@@ -220,6 +221,9 @@ func (l *leaderRunner) claude(ctx context.Context, owner, projectID string, p *p
 		msg, err := l.model.next(ctx, orDefault(l.settings.get(owner).Prompts.Leader, leaderPrompt), p.modelPick, l.board(owner, p), msgs, stream)
 		l.usage.addMessage(owner, "leader", msg)
 		if err != nil {
+			return text.String(), actions, err
+		}
+		if err := worker.Refused(msg); err != nil {
 			return text.String(), actions, err
 		}
 		msgs = append(msgs, msg.ToParam())

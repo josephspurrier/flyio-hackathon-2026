@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/josephspurrier/flyio-hackathon-2026/worker"
 )
 
 // maxClip matches the gateway's 8 MB request limit for Deepgram: about four
@@ -490,7 +491,12 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 	reply, replyErr := rr.text, rr.err
 	if replyErr != nil && ctx.Err() == nil {
 		log.Printf("%s: reply: %v", user, replyErr)
-		send(event{Type: "error", Text: "Something went wrong writing the reply."})
+		msg := "Something went wrong writing the reply."
+		var no *worker.RefusalError
+		if errors.As(replyErr, &no) {
+			msg = "The model declined to answer this (" + orDefault(no.Category, "no reason given") + "). Nothing was saved: rephrase it, or start a new chat."
+		}
+		send(event{Type: "error", Text: msg})
 	}
 	if ctx.Err() != nil {
 		log.Printf("%s: turn interrupted after %d ms", user, ms(time.Now()))

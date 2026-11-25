@@ -20,6 +20,16 @@ Each item names its first concrete step.
   More slash commands to follow the same path: `/model`,
   `/compact` (summarize the session into one post instead of dropping it).
 
+- [ ] **Recover from a declined reply in one click.** A refusal now shows
+  its category and saves nothing, but the cause may still sit in the
+  history (as `reasoning_extraction` did in a worker's ticket notes,
+  2026-11-25). Add a "Retry without history" action to the error that
+  resends the message alone, and opt the chat into the server-side
+  fallback (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`)
+  for the `cyber` and `frontier_llm` categories, which it retries on
+  another model. Log each refusal's category to the usage records first to
+  see how often each happens.
+
 - [ ] **Show the Leader's tool rounds while they run.** A Leader turn that
   plans tickets before it writes shows only "thinking" for up to 7 s
   (measured 2026-11-24), then chips as each tool finishes. Stream
