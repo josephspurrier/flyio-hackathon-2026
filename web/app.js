@@ -181,7 +181,7 @@ function addActions(m) {
   b.appendChild(icon("play"));
   b.addEventListener("click", () => {
     if (readingBtn === b) { silence(); idleStatus(); return; }
-    const text = [...m.body.querySelectorAll(".text")].map((t) => t.textContent).join("\n");
+    const text = [...m.body.querySelectorAll(".text")].map((t) => t.innerText || t.textContent).join("\n");
     readAloud(text, b);
   });
   row.appendChild(b);
@@ -284,6 +284,7 @@ function renderConversation(c) {
   el.log.textContent = "";
   for (const m of c.messages || []) {
     const shown = addMessage(m.role === "user" ? "user" : "bot", m.text);
+    if (m.role !== "user") shown.textEl.replaceWith(shown.textEl = richText(m.text));
     for (const n of m.notes || []) shown.body.append(memoryChip(n));
     if (m.role !== "user") addActions(shown);
   }
@@ -572,6 +573,9 @@ async function sendTurn(body, contentType, typed) {
   } finally {
     thinking.remove();
     for (const t of bot.body.querySelectorAll(".text")) trimTail(t, /\n+$/);
+    // Streamed as plain text (Markdown arrives in pieces); drawn as
+    // Markdown once whole.
+    for (const t of bot.body.querySelectorAll(":scope > .text")) if (t.textContent) t.replaceWith(richText(t.textContent));
     if (id !== turnId) {
       // Interrupted: what was written stays on screen, marked, but is not
       // saved, so it will not come back when the conversation is reopened.

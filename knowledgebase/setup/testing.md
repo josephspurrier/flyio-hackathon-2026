@@ -26,7 +26,8 @@ link, and a project's Chat, Board, Decisions and New project at desktop
 and phone widths, adds a worker that finishes a ticket and opens its
 page (nested under its project in the sidebar, the composer addressed to
 it), sends it a message and waits for its answer and the read-aloud
-button, opens its gear, edits the project's description (the Leader's Update and the worker's
+button, opens its gear, renders a Markdown sample (and checks raw HTML stays text), edits the
+project's description (the Leader's Update and the worker's
 line), runs `/help` (the `/` menu, its highlight, Enter filling then running)
 and `/clear` there and on the Leader (the
 emptied log, the kept posts), types a message in a new conversation and to a project's Leader and

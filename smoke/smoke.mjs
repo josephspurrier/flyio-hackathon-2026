@@ -313,6 +313,22 @@ if (process.env.SHOTS) {
 }
 pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
 
+// Markdown in replies: the block and inline forms Claude writes.
+console.log("markdown");
+const SAMPLE = "Intro with **bold**, *it*, `code` and [a link](https://example.com).\n\n- **Ready:** one\n- two\n  - nested\n1. first\n2. second\n\n## Head\n\n```\ngo run .\n```\n> quoted";
+const md = await evaluate(`richText(${JSON.stringify(SAMPLE)}).innerHTML`);
+const want = ["<strong>bold</strong>", "<em>it</em>", "<code>code</code>", 'href="https://example.com"', "<ul><li><strong>Ready:</strong> one</li><li>two<ul><li>nested</li></ul></li></ul>", "<ol><li>first</li><li>second</li></ol>", "<h4>Head</h4>", "<pre><code>go run .</code></pre>", "<blockquote>quoted</blockquote>"];
+const missing = want.filter((w) => !md.includes(w));
+!missing.length && !md.includes("**") ? pass("Markdown renders: lists, nesting, bold, code, links, headings") : fail("markdown missing " + JSON.stringify(missing) + " in " + md);
+const xss = await evaluate(`richText("<img src=x onerror=alert(1)> **<b>x</b>**").querySelector("img, b") === null`);
+if (process.env.SHOTS) {
+  await evaluate(`(() => { const m = addMessage("bot", ""); m.textEl.replaceWith(richText(${JSON.stringify(SAMPLE)})); scrollDown(true); })()`);
+  await sleep(300);
+  const { result } = await cdp("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(process.env.SHOTS, "markdown-1400.png"), Buffer.from(result.data, "base64"));
+}
+xss ? pass("Markdown never makes HTML from the text") : fail("richText made an element from raw HTML");
+
 // The back button and an edited address change only the hash.
 console.log("hash changes in the same page");
 pageErrors = [];

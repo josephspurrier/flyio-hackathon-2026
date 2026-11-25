@@ -361,27 +361,111 @@ function renderDecisions() {
   }
 }
 
-// richText shows `code` spans and links in Leader and worker text, built
-// as nodes (never innerHTML: the text comes from the model). A GitHub
-// commit link reads as "commit abc1234" instead of a 40-character hash.
+// richText renders the Markdown that Claude writes (headings, lists,
+// numbered lists, code blocks, quotes, **bold**, *italic*, `code`,
+// [links](url) and bare URLs) in every reply: conversations, the Leader,
+// workers and decisions. Built as nodes, never innerHTML: the text comes
+// from the model. A GitHub commit link reads as "commit abc1234".
 function richText(text) {
-  const p = make("div", "text");
-  for (const part of String(text).split(/(`[^`\n]+`|https?:\/\/[^\s<>"')]+)/)) {
+  const root = make("div", "text md");
+  const lines = String(text ?? "").replace(/\r/g, "").split("\n");
+  let para = null;      // the open paragraph
+  let lists = [];       // open lists, innermost last: { el, indent, ordered }
+  const endPara = () => { para = null; };
+  const endLists = () => { lists = []; };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fence = line.match(/^\s*```/);
+    if (fence) {
+      endPara(); endLists();
+      const code = [];
+      for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
+      const pre = make("pre");
+      pre.append(make("code", "", code.join("\n")));
+      root.append(pre);
+      continue;
+    }
+    if (!line.trim()) { endPara(); if (!/^\s*([-*+]|\d+[.)])\s/.test(lines[i + 1] || "")) endLists(); continue; }
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) {
+      endPara(); endLists();
+      const el = make("h" + Math.min(6, h[1].length + 2));
+      inline(el, h[2]);
+      root.append(el);
+      continue;
+    }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { endPara(); endLists(); root.append(make("hr")); continue; }
+    const q = line.match(/^\s*>\s?(.*)$/);
+    if (q) {
+      endPara(); endLists();
+      let bq = root.lastElementChild;
+      if (bq?.tagName !== "BLOCKQUOTE") { bq = make("blockquote"); root.append(bq); } else bq.append(make("br"));
+      inline(bq, q[1]);
+      continue;
+    }
+    const li = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+    if (li) {
+      endPara();
+      const indent = li[1].replace(/\t/g, "  ").length, ordered = /\d/.test(li[2]);
+      while (lists.length && lists.at(-1).indent > indent) lists.pop();
+      let top = lists.at(-1);
+      if (!top || top.indent < indent || top.ordered !== ordered) {
+        if (top && top.indent === indent) lists.pop();
+        const el = make(ordered ? "ol" : "ul");
+        if (ordered && parseInt(li[2]) > 1) el.start = parseInt(li[2]);
+        const parent = lists.at(-1)?.el.lastElementChild || root;
+        parent.append(el);
+        top = { el, indent, ordered };
+        lists.push(top);
+      }
+      const item = make("li");
+      inline(item, li[3]);
+      top.el.append(item);
+      continue;
+    }
+    // A line under a list item, indented: more of that item.
+    if (lists.length && /^\s+/.test(line)) {
+      const item = lists.at(-1).el.lastElementChild;
+      item.append(make("br"));
+      inline(item, line.trim());
+      continue;
+    }
+    endLists();
+    if (!para) { para = make("p"); root.append(para); } else para.append(make("br"));
+    inline(para, line);
+  }
+  return root;
+}
+
+// inline appends one line's inline Markdown to el.
+function inline(el, text) {
+  const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>"')\]]+|(?<![\w*])\*[^*\s][^*\n]*\*(?!\w)|(?<!\w)_[^_\s][^_\n]*_(?!\w))/;
+  for (const part of String(text).split(re)) {
     if (!part) continue;
-    if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) {
-      p.append(make("code", "", part.slice(1, -1)));
+    let m;
+    if (part.length > 2 && part[0] === "`" && part.at(-1) === "`") {
+      el.append(make("code", "", part.slice(1, -1)));
+    } else if ((m = part.match(/^(\*\*|__)(.+)\1$/))) {
+      const b = make("strong"); inline(b, m[2]); el.append(b);
+    } else if ((m = part.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/))) {
+      el.append(link(m[2], m[1]));
     } else if (/^https?:\/\//.test(part)) {
       const url = part.replace(/[.,;:]+$/, "");
-      const a = make("a", "", url);
-      a.href = url; a.target = "_blank"; a.rel = "noopener";
-      const c = url.match(/\/commit\/([0-9a-f]{7})[0-9a-f]*$/);
-      if (c) a.textContent = "commit " + c[1];
-      p.append(a, part.slice(url.length));
+      el.append(link(url), part.slice(url.length));
+    } else if ((m = part.match(/^([*_])(.+)\1$/))) {
+      const e = make("em"); inline(e, m[2]); el.append(e);
     } else {
-      p.append(part);
+      el.append(part);
     }
   }
-  return p;
+}
+
+function link(url, label) {
+  const a = make("a", "", label || url);
+  a.href = url; a.target = "_blank"; a.rel = "noopener";
+  const c = !label && url.match(/\/commit\/([0-9a-f]{7})[0-9a-f]*$/);
+  if (c) a.textContent = "commit " + c[1];
+  return a;
 }
 
 // ---- the Leader's chat, in the main log ----

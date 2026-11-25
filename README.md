@@ -51,6 +51,11 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   edits it; the Leader gets an Update in its chat and each worker on the
   project a line on its page, and both work from the new one (no reply
   is asked for).
+- **Markdown everywhere.** Replies in conversations, from the Leader and
+  workers, and in decisions show lists, bold, code blocks, headings,
+  quotes and links (`richText` in `web/projects.js`, built as page
+  elements, never as HTML from the model's text). A reply streams as
+  plain text and becomes Markdown when it is whole.
 - **Slash commands.** Type `/` in the message box for the list (the top
   match is highlighted; Enter or Tab fills it in, Enter again runs it).
   `/help` lists them.
