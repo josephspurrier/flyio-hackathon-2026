@@ -425,6 +425,19 @@ t2 = (await (await call(`/api/projects/${proj.id}`)).json()).tickets.find((t) =>
 t2.assignee === wkr.name && t2.status === "ready" ? pass("assign from the panel; still ready") : fail("assign: " + JSON.stringify(t2));
 const bad = await call(`/api/projects/${proj.id}/tickets/${TN}`, { method: "POST", headers: json, body: JSON.stringify({ assignee: "worker-0000000000000000-1" }) });
 bad.status >= 400 ? pass("another user's worker is refused") : fail("assign to a stranger: " + bad.status);
+await cdp("Emulation.setDeviceMetricsOverride", { width: 1000, height: 860, deviceScaleFactor: 1, mobile: false });
+await sleep(300);
+if (process.env.SHOTS) {
+  const { result } = await cdp("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(process.env.SHOTS, "board-panel-1000.png"), Buffer.from(result.data, "base64"));
+}
+await evaluate(`(() => { const b = document.querySelector(".board-body"), r = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: r.left + 20, clientY: r.top + 20 })); })()`);
+await sleep(300);
+bs = await evaluate(BOARD);
+!bs.panel ? pass("a click on the dimmed board closes the drawer") : fail("drawer stayed open");
+await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 860, deviceScaleFactor: 1, mobile: false });
+await evaluate(`document.querySelector('#project-board .ticket[data-id="${TN}"]').click()`);
+await sleep(300);
 await evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
 await sleep(300);
 bs = await evaluate(BOARD);

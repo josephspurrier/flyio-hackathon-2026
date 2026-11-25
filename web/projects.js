@@ -261,6 +261,9 @@ function boardParts() {
   bd.panel.hidden = true;
   bd.body.append(bd.cols, bd.panel);
   bd.root.append(bd.bar, bd.body);
+  // The dimmed board behind the drawer is the body's ::after: a click on it
+  // lands on the body itself.
+  bd.body.addEventListener("click", (e) => { if (e.target === bd.body && openTicket) closeTicket(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && openTicket && view === "board" && !e.target.closest?.("select")) closeTicket();
   });

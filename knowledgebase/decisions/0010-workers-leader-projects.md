@@ -124,9 +124,12 @@ SDK models projects, tickets or decisions, so that is our own state.
   and a count; six columns that each scroll; cards with the title, the
   ID, a flag (waits on a decision, sent back) and a worker pill (its dot
   shows what it is doing). A card opens the ticket in a panel on the
-  right: 440px and docked beside the columns on a wide screen (the
-  columns scroll sideways), laid over them as a drawer below 1180px, the
-  whole screen on a phone. The panel holds the properties (status and
+  right, a raised card with its own border and shadow: 440px and docked
+  beside the columns on a wide screen (the columns scroll sideways); below
+  1180px a floating drawer over the columns, which are dimmed (a click
+  there closes it); the whole screen on a phone. The first version shared
+  the page's background with only a hairline on its left, and over the
+  columns it was hard to tell where it ended. The panel holds the properties (status and
   assignee as menus while no worker holds the ticket, a note when its
   worker is off, the decision, the commit), then the description, review
   notes and summary as Markdown, then the activity. Escape or × closes
