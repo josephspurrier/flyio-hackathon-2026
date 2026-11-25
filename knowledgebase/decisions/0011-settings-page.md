@@ -50,8 +50,17 @@ daily limits was added.
 - **Model tab:** conversations only (Haiku, Sonnet, Opus 5.5, or the
   hub's `MODEL`), effort low to high (or the hub's `EFFORT`). Effort stops
   at high because xhigh and max return 400 on some of these models without
-  thinking settings this code does not send. Leaders and workers keep the
-  hub's model.
+  thinking settings this code does not send. It is the default for
+  conversations; Leaders and workers default to the hub's model.
+- **One chat, Leader or worker:** a chip under the composer (`#pick`,
+  `web/settings.js`) sets a model and effort on just that thing
+  (`modelPick`, embedded in `conversation`, `project` and `workerRec`).
+  A conversation's falls back to Settings, then the hub; a Leader's and a
+  worker's to the hub. A new chat has no id until its first message, so
+  the pick waits in `convPick` and rides on that `/api/turn` as
+  `?model=&effort=`. A worker's travels on each inbox `worker.Message`
+  (`Model`, `Effort`), like the prompt, so no restart or redeploy is
+  needed and a ticket already running keeps the model it started with.
 - **Usage tab:** `usage.go` keeps turns and tokens per user, UTC day,
   source (chat, leader, worker) and model in `data/usage/<owner>.json`,
   31 days, mirrored. It replaced `auth.go`'s in-memory count, which a

@@ -47,6 +47,8 @@ type workerRec struct {
 	Offset  int64     `json:"offset"`        // how much of the outbox is read
 	Bin     string    `json:"bin,omitempty"` // binVersion of the program it runs
 	Created time.Time `json:"created"`
+	// The worker's own model and effort; empty is the hub's MODEL and EFFORT.
+	modelPick
 	// Tokens is what the run in hand has spent so far (output tokens, from
 	// the worker's usage events), for the page's "Working" line. It goes
 	// into the run's last log line and back to zero when the run ends.
@@ -402,6 +404,34 @@ func (d *drivers) has(owner, name string) bool {
 
 // setMode turns a worker on (single or continuous) for its project, or off.
 // projectID, when given, must be the worker's own: workers do not move.
+// setPick changes a worker's model or effort (nil leaves one as it is).
+func (d *drivers) setPick(owner, name string, model, effort *string) (*workerRec, error) {
+	var w *workerRec
+	_, err := d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+		for _, x := range ws {
+			if x.Name == name {
+				w = x
+			}
+		}
+		if w == nil {
+			return ws, errNoWorker
+		}
+		p := w.modelPick
+		if model != nil {
+			p.Model = *model
+		}
+		if effort != nil {
+			p.Effort = *effort
+		}
+		if err := p.check(); err != nil {
+			return ws, err
+		}
+		w.modelPick = p
+		return ws, nil
+	})
+	return w, err
+}
+
 func (d *drivers) setMode(owner, name, mode, projectID string) (*workerRec, error) {
 	if mode != modeOff && mode != modeSingle && mode != modeContinuous {
 		return nil, errors.New("mode is off, single or continuous")
@@ -572,7 +602,7 @@ func (d *drivers) apply(owner string, w *workerRec, e worker.Event) {
 		l.Tokens, w.Tokens = w.Tokens, 0
 		// The worker reports output tokens only, so that is all Usage shows.
 		if l.Tokens > 0 {
-			d.usage.add(owner, "worker", d.cfg.Model, tokenCount{Out: l.Tokens})
+			d.usage.add(owner, "worker", orDefault(w.Model, d.cfg.Model), tokenCount{Out: l.Tokens})
 		}
 	}
 	d.note(owner, w.Name, l)
@@ -712,6 +742,12 @@ func (d *drivers) send(ctx context.Context, owner, name string, m worker.Message
 		m.System = p.WorkerChat
 	} else {
 		m.System = p.Ticket
+	}
+	// So do the worker's model and effort; empty is its MODEL and EFFORT.
+	for _, x := range d.list(owner) {
+		if x.Name == name {
+			m.Model, m.Effort = x.Model, x.Effort
+		}
 	}
 	b, _ := json.Marshal(m)
 	id := m.Ticket

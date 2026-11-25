@@ -143,10 +143,16 @@ func (a *app) getProject(w http.ResponseWriter, r *http.Request, user string) {
 // next ticket or message carries it. The project's folder in the repo
 // (Slug) keeps its first name, so a rename moves no code.
 func (a *app) editProject(w http.ResponseWriter, r *http.Request, user string) {
-	var in struct{ Name, Brief *string }
+	var in struct{ Name, Brief, Model, Effort *string }
 	if err := readJSON(r, &in); err != nil {
 		httpErr(w, err)
 		return
+	}
+	if in.Model != nil || in.Effort != nil {
+		if err := (modelPick{deref(in.Model), deref(in.Effort)}).check(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 	var name, brief string
 	if in.Name != nil {
@@ -161,6 +167,12 @@ func (a *app) editProject(w http.ResponseWriter, r *http.Request, user string) {
 	changed := false
 	p, err := a.projects.update(userHash(user), r.PathValue("id"), func(p *project) error {
 		now := time.Now().UTC()
+		if in.Model != nil {
+			p.Model = *in.Model
+		}
+		if in.Effort != nil {
+			p.Effort = *in.Effort
+		}
 		if in.Name != nil && p.Name != name {
 			p.Leader = append(p.Leader, post{From: "event", Text: fmt.Sprintf("The user renamed the project from %q to %q.", p.Name, name), At: now})
 			p.Name = name
@@ -512,9 +524,23 @@ func (a *app) setWorker(w http.ResponseWriter, r *http.Request, user string) {
 	if !a.needWorkers(w) {
 		return
 	}
-	var in struct{ Mode, Project string }
+	var in struct {
+		Mode, Project string
+		Model, Effort *string
+	}
 	if err := readJSON(r, &in); err != nil {
 		httpErr(w, err)
+		return
+	}
+	// A model or effort alone changes only that; the next message to the
+	// worker carries it.
+	if in.Mode == "" && (in.Model != nil || in.Effort != nil) {
+		x, err := a.workers.setPick(userHash(user), r.PathValue("name"), in.Model, in.Effort)
+		if err != nil {
+			httpErr(w, err)
+			return
+		}
+		writeJSON(w, x)
 		return
 	}
 	x, err := a.workers.setMode(userHash(user), r.PathValue("name"), in.Mode, in.Project)
@@ -523,4 +549,11 @@ func (a *app) setWorker(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	writeJSON(w, x)
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

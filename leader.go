@@ -88,7 +88,8 @@ func lstr(d string) map[string]any {
 type leaderModel interface {
 	// next is one model round. text gets the reply's text as it streams,
 	// with start set on the first piece of each text block.
-	next(ctx context.Context, prompt, board string, msgs []anthropic.MessageParam, text func(t string, start bool)) (*anthropic.Message, error)
+	// pick is the project's own model and effort; empty is the hub's.
+	next(ctx context.Context, prompt string, pick modelPick, board string, msgs []anthropic.MessageParam, text func(t string, start bool)) (*anthropic.Message, error)
 }
 
 type leaderRunner struct {
@@ -216,7 +217,7 @@ func (l *leaderRunner) claude(ctx context.Context, owner, projectID string, p *p
 		if err != nil {
 			return "", actions, err
 		}
-		msg, err := l.model.next(ctx, orDefault(l.settings.get(owner).Prompts.Leader, leaderPrompt), l.board(owner, p), msgs, stream)
+		msg, err := l.model.next(ctx, orDefault(l.settings.get(owner).Prompts.Leader, leaderPrompt), p.modelPick, l.board(owner, p), msgs, stream)
 		l.usage.addMessage(owner, "leader", msg)
 		if err != nil {
 			return text.String(), actions, err
@@ -572,11 +573,11 @@ type leaderClaude struct {
 	client anthropic.Client
 }
 
-func (c *leaderClaude) next(ctx context.Context, prompt, board string, msgs []anthropic.MessageParam, text func(string, bool)) (*anthropic.Message, error) {
+func (c *leaderClaude) next(ctx context.Context, prompt string, pick modelPick, board string, msgs []anthropic.MessageParam, text func(string, bool)) (*anthropic.Message, error) {
 	// Streamed, so the reply shows (and is spoken) as it is written, the
 	// same as a conversation's.
 	stream := c.client.Messages.NewStreaming(ctx, anthropic.MessageNewParams{
-		Model:     anthropic.Model(c.cfg.Model),
+		Model:     anthropic.Model(orDefault(pick.Model, c.cfg.Model)),
 		MaxTokens: 4000,
 		System: []anthropic.TextBlockParam{
 			{Text: prompt, CacheControl: anthropic.NewCacheControlEphemeralParam()},
@@ -584,7 +585,7 @@ func (c *leaderClaude) next(ctx context.Context, prompt, board string, msgs []an
 			// moment ago reads as one that was already there (seen live).
 			{Text: "The board as it is now, including every change your tools made this turn:\n\n" + board},
 		},
-		OutputConfig: anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(c.cfg.Effort)},
+		OutputConfig: anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(orDefault(pick.Effort, c.cfg.Effort))},
 		Tools:        leaderTools,
 		Messages:     msgs,
 	})

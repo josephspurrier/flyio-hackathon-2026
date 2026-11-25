@@ -290,6 +290,17 @@
               </div>
             </div>
           </div>
+          <div class="menu-anchor">
+            <button type="button" id="pick" class="pick-chip" aria-haspopup="true" aria-expanded="false" title="Model and effort for this chat"><span id="pick-label">Model</span><svg><use href="#i-chevron"/></svg></button>
+            <div id="pick-menu" class="popover pick-menu" hidden>
+              <strong id="pick-title">Model for this chat</strong>
+              <div class="st-choices" id="pick-models" role="radiogroup" aria-labelledby="pick-title"></div>
+              <strong id="pick-effort-label">Effort</strong>
+              <div class="seg st-theme" id="pick-effort" role="radiogroup" aria-labelledby="pick-effort-label"></div>
+              <small id="pick-help"></small>
+              <p class="page-error" id="pick-error" hidden></p>
+            </div>
+          </div>
         </div>
         <button type="submit" id="send" class="send" aria-label="Send" disabled><svg><use href="#i-send"/></svg></button>
       </div>

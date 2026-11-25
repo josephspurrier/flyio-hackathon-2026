@@ -49,6 +49,10 @@ type Message struct {
 	// (TicketPrompt or ChatPrompt replaced); empty is the built-in one.
 	// Every message carries it, so an edit reaches the next model call.
 	System string `json:"system,omitempty"`
+	// Model and Effort are the worker's own, picked on the hub's page;
+	// empty is MODEL and EFFORT. Carried the same way, for the same reason.
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }
 
 // Event is one line of the outbox.
@@ -351,6 +355,7 @@ func (w *worker) resume(ctx context.Context, m Message, repo string, st state) (
 	}
 	// The prompt as it is now: it may have been edited since the stop.
 	st.Msg.System = m.System
+	st.Msg.Model, st.Msg.Effort = m.Model, m.Effort
 	msgs := append(st.Messages, anthropic.NewUserMessage(res...))
 	return w.loop(ctx, st.Msg, repo, msgs)
 }
@@ -457,7 +462,7 @@ const maxRounds = 60
 func (w *worker) loop(ctx context.Context, m Message, repo string, msgs []anthropic.MessageParam) (Event, error) {
 	var spent int64
 	for round := 0; round < maxRounds; round++ {
-		msg, err := w.model.next(ctx, false, m.System, msgs)
+		msg, err := w.model.next(ctx, false, m, msgs)
 		if err != nil {
 			if ctx.Err() != nil {
 				// Stopped while the model thought: msgs ends on the user's
@@ -746,7 +751,7 @@ func (w *worker) chat(ctx context.Context, m Message, repo string) (Event, error
 	msgs = append(msgs, anthropic.NewUserMessage(anthropic.NewTextBlock(text)))
 	var spent int64
 	for round := 0; round < chatRounds; round++ {
-		msg, err := w.model.next(ctx, true, m.System, msgs)
+		msg, err := w.model.next(ctx, true, m, msgs)
 		if err != nil {
 			return Event{}, fmt.Errorf("model: %w", err)
 		}
@@ -814,7 +819,8 @@ func (w *worker) ready(ctx context.Context, repo string) error {
 // next is one model call; chat picks the chat prompt and tools over the
 // ticket ones.
 type model interface {
-	next(ctx context.Context, chat bool, system string, msgs []anthropic.MessageParam) (*anthropic.Message, error)
+	// m carries the owner's prompt, model and effort (each empty for the default).
+	next(ctx context.Context, chat bool, m Message, msgs []anthropic.MessageParam) (*anthropic.Message, error)
 }
 
 type claude struct {
@@ -833,7 +839,14 @@ func newClaude(cfg Config) *claude {
 	return &claude{cfg: cfg, client: anthropic.NewClient(opts...)}
 }
 
-func (c *claude) next(ctx context.Context, chat bool, system string, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
+func (c *claude) next(ctx context.Context, chat bool, m Message, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
+	system, model, effort := m.System, c.cfg.Model, c.cfg.Effort
+	if m.Model != "" {
+		model = m.Model
+	}
+	if m.Effort != "" {
+		effort = m.Effort
+	}
 	// The conversation grows by a round each call: a cache breakpoint on
 	// the newest message makes each call pay only for what is new.
 	last := msgs[len(msgs)-1]
@@ -843,7 +856,7 @@ func (c *claude) next(ctx context.Context, chat bool, system string, msgs []anth
 		}
 	}
 	p := anthropic.MessageNewParams{
-		Model:     anthropic.Model(c.cfg.Model),
+		Model:     anthropic.Model(model),
 		MaxTokens: 16000,
 		System:    []anthropic.TextBlockParam{{Text: TicketPrompt}},
 		Tools:     tools,
@@ -855,8 +868,8 @@ func (c *claude) next(ctx context.Context, chat bool, system string, msgs []anth
 	if system != "" {
 		p.System = []anthropic.TextBlockParam{{Text: system}}
 	}
-	if c.cfg.Effort != "" {
-		p.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(c.cfg.Effort)}
+	if effort != "" {
+		p.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(effort)}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -876,7 +889,7 @@ func (c *claude) next(ctx context.Context, chat bool, system string, msgs []anth
 // when the ticket says "ask", and finishes: the whole path with no key.
 type fakeModel struct{ n int }
 
-func (f *fakeModel) next(_ context.Context, chat bool, _ string, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
+func (f *fakeModel) next(_ context.Context, chat bool, _ Message, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
 	f.n++
 	if chat {
 		return f.chat(msgs)

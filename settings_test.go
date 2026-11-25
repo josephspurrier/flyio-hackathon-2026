@@ -92,3 +92,39 @@ func TestRemoveWhileSettingUp(t *testing.T) {
 		t.Fatal("the worker came back")
 	}
 }
+
+// TestWorkerPick: a worker's own model and effort ride on every message to
+// it; a bad one is refused and leaves the old one.
+func TestWorkerPick(t *testing.T) {
+	dir := t.TempDir()
+	d := newDrivers(config{Fake: true, DataDir: dir}, newProjectStore(dir), nil)
+	if _, err := d.edit("owner1", func(ws []*workerRec) ([]*workerRec, error) {
+		return append(ws, &workerRec{Name: "w1", Slot: 1, Mode: "chat"}), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m, e := "claude-opus-5-5", "low"
+	if _, err := d.setPick("owner1", "w1", &m, &e); err != nil {
+		t.Fatal(err)
+	}
+	bad := "gpt"
+	if _, err := d.setPick("owner1", "w1", &bad, nil); err == nil {
+		t.Fatal("unknown model accepted")
+	}
+	if _, err := d.setPick("owner2", "w1", &m, nil); err != errNoWorker {
+		t.Fatalf("another owner: %v", err)
+	}
+	if err := d.send(context.Background(), "owner1", "w1", worker.Message{Kind: "chat", Chat: "c-1"}); err != nil {
+		t.Fatal(err)
+	}
+	fs, _ := filepath.Glob(d.api.(*localSprites).file("w1", wDir+"/inbox/*-c-1.json"))
+	if len(fs) != 1 {
+		t.Fatalf("%d files", len(fs))
+	}
+	b, _ := os.ReadFile(fs[0])
+	var got worker.Message
+	json.Unmarshal(b, &got)
+	if got.Model != m || got.Effort != e || d.list("owner1")[0].Mode != "chat" {
+		t.Fatalf("message %+v, rec %+v", got, d.list("owner1")[0])
+	}
+}

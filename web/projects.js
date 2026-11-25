@@ -207,12 +207,14 @@ function showView() {
     a.href = `#/p/${projectId}/${a.dataset.view}`;
     if (a.dataset.view === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
+  if (typeof showPick === "function") showPick();
 }
 
 // ---- rendering the open project ----
 
 function render() {
   if (!project) return;
+  if (typeof showPick === "function") showPick();
   el.title.textContent = project.name;
   document.title = project.name + " · Sprite Agent";
   const waiting = project.decisions.filter((d) => d.status === "open").length;

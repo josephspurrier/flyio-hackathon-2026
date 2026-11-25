@@ -120,8 +120,10 @@ Each item names its first concrete step.
 - [x] **A Voice tab:** the voice and speed per user (`settings.Voice`,
   `settings.Speed`); talk-over stays per device, in the same tab.
 - [x] **Conversations' model and effort** per user (Model tab).
-- [ ] **Leader and worker model and effort** per user, next to their
-  prompts (the hub's `MODEL`/`EFFORT` as the default).
+- [x] **Leader and worker model and effort**, per project and per worker
+  (the composer's model chip), and per conversation too.
+- [ ] **A per-user default for Leaders and workers** in the Model tab, so a
+  new project or worker starts on it instead of the hub's `MODEL`.
 - [ ] **Export or delete my data:** a zip of conversations, memory,
   projects and settings; delete all of it with a typed confirmation.
 - [x] **Usage:** turns, tokens and estimated cost today and for 7 days,

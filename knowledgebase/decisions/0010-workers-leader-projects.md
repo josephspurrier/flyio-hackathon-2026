@@ -374,6 +374,11 @@ SDK models projects, tickets or decisions, so that is our own state.
 - `FAKE=1` runs all of it locally: workers are goroutines over folders
   (`localSprites`), the repository is a local bare one, and a scripted
   Leader and worker model stand in for Claude.
+- Each project's Leader and each worker can have its own model and
+  effort (the composer's model chip; ADR 0011). The worker's rides on
+  every inbox message, beside the owner's prompt, rather than its
+  service's `MODEL`/`EFFORT` env, so changing it needs no restart and
+  reaches a worker that is busy at its next message.
 
 ## Evidence
 

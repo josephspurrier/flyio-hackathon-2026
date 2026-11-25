@@ -24,6 +24,7 @@ const el = {
 // ---- state ----
 
 let convId = "";          // the open conversation; "" until the first message makes one
+let convPick = { model: "", effort: "" }; // its own model and effort ("" is Settings'); a new chat sends them with its first message
 let conversations = [];
 let voiceOn = false, micMuted = false;
 let agentMuted = localStorage.getItem("agentMuted") === "1";
@@ -472,6 +473,8 @@ async function openConversation(id) {
     if (!res.ok) { newConversation(true); return; }
     const c = await res.json();
     if (convId !== id) return;
+    convPick = { model: c.model || "", effort: c.effort || "" };
+    showPick();
     el.title.textContent = c.title;
     document.title = c.title + " · Sprite Agent";
     renderConversation(c);
@@ -485,6 +488,8 @@ function newConversation(replace) {
   closeDrawer();
   stopReply();
   convId = "";
+  convPick = { model: "", effort: "" };
+  showPick();
   renderPlaceholder();
   go("", replace);
   el.log.textContent = "";
@@ -528,6 +533,8 @@ async function sendTurn(body, contentType, typed) {
   const q = voiceQuery();
   q.set("c", convId);
   q.set("speak", agentMuted ? "0" : "1");
+  if (!convId && convPick.model) q.set("model", convPick.model);
+  if (!convId && convPick.effort) q.set("effort", convPick.effort);
   try {
     const res = await api("/api/turn?" + q, {
       method: "POST",
@@ -538,7 +545,8 @@ async function sendTurn(body, contentType, typed) {
     });
     if (!res.ok) {
       user.msg.remove(); bot.msg.remove();
-      addError(res.status === 429 ? "Daily limit reached. Come back tomorrow." : "Server error " + res.status + ".");
+      // A 429 says which limit (the hub's, or one set in Settings, Usage).
+      addError(res.status === 429 ? "Limit reached: " + (await res.text()).trim() + "." : "Server error " + res.status + ".");
       return;
     }
     await readEvents(res, (ev) => {

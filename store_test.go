@@ -68,3 +68,23 @@ func TestTitleFrom(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestConversationPick(t *testing.T) {
+	s := newStore(t.TempDir())
+	a, _ := s.create("ann")
+	if _, err := s.setPick("ann", a.ID, modelPick{"claude-haiku-5-5", "high"}); err != nil {
+		t.Fatal(err)
+	}
+	s.add("ann", a.ID, "hi", "hello", nil)
+	if c, _ := s.get("ann", a.ID); c.Model != "claude-haiku-5-5" || c.Effort != "high" || len(c.Messages) != 2 {
+		t.Fatalf("pick not kept: %+v", c)
+	}
+	if _, err := s.setPick("bob", a.ID, modelPick{}); err == nil {
+		t.Fatal("bob set ann's pick")
+	}
+	for _, p := range []modelPick{{"gpt-5", ""}, {"", "max"}} {
+		if p.check() == nil {
+			t.Errorf("%+v accepted", p)
+		}
+	}
+}

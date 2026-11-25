@@ -55,6 +55,25 @@ const (
 // this code does not send.
 var chatModels = map[string]bool{"claude-haiku-5-5": true, "claude-sonnet-5-5": true, "claude-opus-5-5": true}
 
+// modelPick is a model and effort chosen for one conversation, project
+// (its Leader) or worker; empty fields fall back to the user's Settings
+// (conversations) or the hub's MODEL and EFFORT.
+type modelPick struct {
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+}
+
+func (p modelPick) check() error {
+	if p.Model != "" && !chatModels[p.Model] {
+		return fmt.Errorf("unknown model %q", p.Model)
+	}
+	switch p.Effort {
+	case "", "low", "medium", "high":
+		return nil
+	}
+	return fmt.Errorf("effort must be low, medium or high")
+}
+
 var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 func (s *settings) check() error {
@@ -78,13 +97,8 @@ func (s *settings) check() error {
 		return fmt.Errorf("the color must look like #6d4aff")
 	}
 	s.Accent = strings.ToLower(s.Accent)
-	if s.Model != "" && !chatModels[s.Model] {
-		return fmt.Errorf("unknown model %q", s.Model)
-	}
-	switch s.Effort {
-	case "", "low", "medium", "high":
-	default:
-		return fmt.Errorf("effort must be low, medium or high")
+	if err := (modelPick{s.Model, s.Effort}).check(); err != nil {
+		return err
 	}
 	if s.Voice != "" && ttsVoice(s.Voice) == "" {
 		return fmt.Errorf("unknown voice %q", s.Voice)

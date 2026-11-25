@@ -59,6 +59,8 @@ type project struct {
 	Brief   string    `json:"brief"`
 	Created time.Time `json:"created"`
 	Updated time.Time `json:"updated"`
+	// The Leader's own model and effort; empty is the hub's.
+	modelPick
 
 	Tickets   []*ticket   `json:"tickets"`
 	Decisions []*decision `json:"decisions"`

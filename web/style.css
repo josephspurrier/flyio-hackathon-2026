@@ -660,3 +660,15 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 .st-play[aria-pressed="true"] .on { display: inline; }
 #voice-now { font-weight: 400; color: var(--muted); margin-left: 4px; }
 #voice-link small span { color: var(--accent); font-weight: 600; }
+
+/* ---- The composer's model picker ---- */
+.pick-chip { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px 0 10px; border-radius: 999px;
+  border: 1px solid transparent; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.pick-chip:hover { background: var(--hover); color: var(--fg); }
+.pick-chip.set { color: var(--fg); border-color: var(--line); }
+.pick-chip svg { width: 14px; height: 14px; transform: rotate(-90deg); }
+.pick-menu { width: 320px; padding: 12px; display: grid; gap: 8px; }
+.pick-menu > strong { font-size: 13px; }
+.pick-menu .st-choice { padding: 8px 12px; }
+.pick-menu small { color: var(--muted); font-size: 12px; }
+.pick-menu .seg { flex-wrap: wrap; }

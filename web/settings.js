@@ -38,6 +38,7 @@ async function loadSettings() {
   showName();
   rememberAppearance();
   moveVoiceFromDevice();
+  showPick();
   if (view === "settings") renderSettings();
 }
 
@@ -416,3 +417,74 @@ us.dailyCost.addEventListener("change", async () => {
   const c = Math.max(0, Number(us.dailyCost.value) || 0);
   if (await saveSettings((s) => { s.daily_cost = c; }, us.saved)) { renderLimits(); loadUsage(); }
 });
+
+// ---- The composer's model picker ----
+// One chip under every chat box: a conversation's own model and effort
+// (default: Settings, Model), a project's Leader's, or a worker's (default:
+// the hub's). Saved on that conversation, project or worker; a new chat
+// keeps its pick in convPick and sends it with its first message.
+
+const pk = { btn: $("pick"), label: $("pick-label"), menu: $("pick-menu"), title: $("pick-title"),
+  models: $("pick-models"), effort: $("pick-effort"), help: $("pick-help"), error: $("pick-error") };
+
+// pickTarget: what the composer talks to now, its pick, its defaults and
+// how to save a new pick.
+function pickTarget() {
+  const hubModel = stData?.model || "", hubEffort = stData?.effort || "";
+  if (view === "worker" && workerName) {
+    const w = workerList.find((x) => x.name === workerName) || {};
+    return { what: "this worker", cur: w, model: hubModel, effort: hubEffort, from: "the hub's",
+      save: async (p) => { const r = await post(`/api/workers/${encodeURIComponent(workerName)}`, p); Object.assign(w, { model: r.model || "", effort: r.effort || "" }); } };
+  }
+  if (projectId && project) {
+    return { what: "this project's Leader", cur: project, model: hubModel, effort: hubEffort, from: "the hub's",
+      save: async (p) => { const r = await post(`/api/projects/${project.id}`, p); project.model = r.model || ""; project.effort = r.effort || ""; } };
+  }
+  const s = stData?.settings || {};
+  return { what: "this chat", cur: convPick, model: s.model || hubModel, effort: s.effort || hubEffort, from: "your Settings'",
+    save: async (p) => {
+      if (convId) await post(`/api/conversations/${convId}`, { ...convPick, ...p });
+      Object.assign(convPick, p);
+    } };
+}
+
+function showPick() {
+  if (!stData) return;
+  const t = pickTarget();
+  const m = t.cur.model || t.model, e = t.cur.effort || t.effort;
+  pk.label.textContent = modelName(m).replace(/ 5\.5$/, "") + (e ? " · " + e : "");
+  pk.btn.classList.toggle("set", !!(t.cur.model || t.cur.effort));
+  if (pk.menu.hidden) return;
+  pk.title.textContent = "Model for " + t.what;
+  pk.models.replaceChildren(
+    choice("st-choice", !t.cur.model, "Default: " + modelName(t.model), t.from + " model", () => setPick({ model: "" })),
+    ...MODELS.map(([id, name, about]) => choice("st-choice", t.cur.model === id, name, about, () => setPick({ model: id }))));
+  pk.effort.replaceChildren(
+    ...[["", "Default (" + t.effort + ")"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]].map(([v, label]) => {
+      const b = make("button", "", label);
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String((t.cur.effort || "") === v));
+      b.addEventListener("click", () => setPick({ effort: v }));
+      return b;
+    }));
+  pk.help.textContent = "Only " + t.what + ". The default for everything else is in Settings, Model.";
+}
+
+async function setPick(p) {
+  pk.error.hidden = true;
+  try { await pickTarget().save(p); } catch (e) { pk.error.textContent = "Couldn't save: " + e.message; pk.error.hidden = false; }
+  showPick();
+}
+
+function togglePick(open) {
+  const on = open ?? pk.menu.hidden;
+  pk.menu.hidden = !on;
+  pk.btn.setAttribute("aria-expanded", String(on));
+  if (on) showPick();
+}
+
+pk.btn.addEventListener("click", (e) => { e.stopPropagation(); toggleSettings(false); togglePick(); });
+pk.menu.addEventListener("click", (e) => e.stopPropagation());
+document.addEventListener("click", () => togglePick(false));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") togglePick(false); });

@@ -66,7 +66,8 @@ and blue apply and save, a prompt saves, the voice and speed save to the
 account from the Voice tab (and are gone from the composer's menu, which
 links there), changing the voice plays nothing while Play and Stop control
 a sample, the status pill sits left of the tabs, a
-model and effort save, Usage shows today's turns and a row per source and
+model and effort save, the composer's model chip saves a chat's, a
+Leader's and a worker's own (an unknown model is a 400), Usage shows today's turns and a row per source and
 7 days, a daily turn limit makes the next turn a 429, and Memory is its own
 page with no tabs (`SHOTS` saves `settings-appearance-1400.png` and
 `settings-usage-1400.png`), checks an idle page (grace ended, no worker busy) sends no request for

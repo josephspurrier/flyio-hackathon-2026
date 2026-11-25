@@ -538,6 +538,40 @@ await evaluate(`[...document.querySelectorAll(".st-effort button")].find((b) => 
 await sleep(400);
 saved = (await (await call("/api/settings")).json()).settings;
 saved.model === "claude-haiku-5-5" && saved.effort === "high" ? pass("the conversations' model and effort save") : fail("model: " + JSON.stringify(saved));
+
+// The composer's model picker: a conversation's, the Leader's and a
+// worker's own model and effort, each saved on that thing.
+console.log("model picker: chat, Leader, worker");
+const pickIn = async (hash, model, effort) => {
+  await evaluate(`location.hash = ${JSON.stringify(hash)}`);
+  await sleep(1300);
+  await evaluate(`document.getElementById("pick").click()`);
+  await sleep(300);
+  const title = await evaluate(`document.getElementById("pick-title").textContent`);
+  const def = await evaluate(`document.querySelector("#pick-models .st-choice")?.textContent || ""`);
+  await evaluate(`[...document.querySelectorAll("#pick-models .st-choice")].find((b) => b.textContent.startsWith(${JSON.stringify(model)})).click()`);
+  await sleep(400);
+  await evaluate(`[...document.querySelectorAll("#pick-effort button")].find((b) => b.textContent === ${JSON.stringify(effort)}).click()`);
+  await sleep(400);
+  const label = await evaluate(`document.getElementById("pick-label").textContent`);
+  await evaluate(`document.body.click()`);
+  return { title, def, label };
+};
+const convs = await (await call("/api/conversations")).json();
+const pc = await pickIn("#/c/" + convs[0].id, "Opus", "Low");
+const pcSaved = await (await call("/api/conversations/" + convs[0].id)).json();
+pc.title === "Model for this chat" && pc.def.startsWith("Default: Haiku") && pc.label === "Opus · low" && pcSaved.model === "claude-opus-5-5" && pcSaved.effort === "low"
+  ? pass("a chat's own model and effort save; its default is Settings'") : fail("chat pick: " + JSON.stringify({ pc, m: pcSaved.model, e: pcSaved.effort }));
+const pl = await pickIn(`#/p/${proj.id}/chat`, "Sonnet", "Medium");
+const plSaved = await (await call("/api/projects/" + proj.id)).json();
+pl.title === "Model for this project's Leader" && pl.label === "Sonnet · medium" && plSaved.model === "claude-sonnet-5-5" && plSaved.effort === "medium"
+  ? pass("the Leader's own model and effort save") : fail("leader pick: " + JSON.stringify({ pl, m: plSaved.model, e: plSaved.effort }));
+const pw = await pickIn(`#/w/${wkr.name}`, "Haiku", "High");
+const pwSaved = (await (await call("/api/workers")).json()).find((x) => x.name === wkr.name) || {};
+pw.title === "Model for this worker" && pw.label === "Haiku · high" && pwSaved.model === "claude-haiku-5-5" && pwSaved.effort === "high" && pwSaved.mode
+  ? pass("a worker's own model and effort save, its mode kept") : fail("worker pick: " + JSON.stringify({ pw, pwSaved }));
+const badPick = await call("/api/conversations/" + convs[0].id, { method: "POST", headers: json, body: JSON.stringify({ model: "gpt" }) });
+badPick.status === 400 ? pass("an unknown model is refused") : fail("bad pick: " + badPick.status);
 // Usage: today's turns and tokens, and a daily limit that refuses a turn.
 await evaluate(`location.hash = "#/settings/usage"`);
 await until("the usage table", async () => await evaluate(`document.querySelectorAll("#us-today tbody tr").length > 0 && document.getElementById("us-turns").textContent !== "0"`));

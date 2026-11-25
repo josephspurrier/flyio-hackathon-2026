@@ -32,6 +32,11 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   worker on a ticket, a worker chat), each editable and resettable to the
   built-in one, and Usage: turns, tokens and estimated spend today and for
   the last 7 days, with your own daily turn and dollar limits.
+- **A model per chat, Leader or worker.** The chip under the chat box
+  picks the model and effort for just this conversation (its default is
+  Settings, Model), this project's Leader or this worker (their default is
+  the hub's `MODEL` and `EFFORT`). A new chat sends its pick with its
+  first message.
 - **Saved conversations** in a sidebar (a menu on phones), titled by their
   first message.
 - **Backup.** Conversations and memory are copied to a private Tigris bucket

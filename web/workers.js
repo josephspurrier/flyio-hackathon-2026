@@ -88,6 +88,7 @@ async function loadWorkers() {
   workersOn = true;
   workerList = (await res.json()).sort((a, b) => a.slot - b.slot);
   renderProjectList();
+  if (view === "worker") showPick();
 }
 
 // workerRow is one worker in the sidebar; nested under a project it is

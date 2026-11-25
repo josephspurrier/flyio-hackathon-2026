@@ -38,10 +38,11 @@ type message struct {
 }
 
 type conversation struct {
-	ID       string    `json:"id"`
-	Title    string    `json:"title"`
-	Created  time.Time `json:"created"`
-	Updated  time.Time `json:"updated"`
+	ID      string    `json:"id"`
+	Title   string    `json:"title"`
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
+	modelPick
 	Messages []message `json:"messages,omitempty"`
 }
 
@@ -158,6 +159,18 @@ func (s *store) delete(user, id string) error {
 	}
 	s.mirror.mark(p)
 	return nil
+}
+
+// setPick sets the conversation's own model and effort.
+func (s *store) setPick(user, id string, p modelPick) (*conversation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.read(user, id)
+	if err != nil {
+		return nil, err
+	}
+	c.modelPick = p
+	return c, s.write(user, c)
 }
 
 // add appends one exchange. The first one also names the conversation.

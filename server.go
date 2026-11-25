@@ -80,6 +80,7 @@ func (a *app) routes() http.Handler {
 	mux.Handle("GET /api/conversations", a.api(a.listConversations))
 	mux.Handle("GET /api/conversations/{id}", a.api(a.getConversation))
 	mux.Handle("DELETE /api/conversations/{id}", a.api(a.deleteConversation))
+	mux.Handle("POST /api/conversations/{id}", a.api(a.pickConversation))
 	mux.Handle("POST /api/turn", a.api(a.turn))
 	mux.Handle("POST /api/speak", a.api(a.speak))
 	mux.Handle("GET /api/memory", a.api(a.listMemory))
@@ -272,6 +273,27 @@ func (a *app) getConversation(w http.ResponseWriter, r *http.Request, user strin
 	writeJSON(w, c)
 }
 
+// pickConversation sets a conversation's own model and effort:
+// {"model", "effort"}, "" for the user's Settings.
+func (a *app) pickConversation(w http.ResponseWriter, r *http.Request, user string) {
+	var p modelPick
+	if err := readJSON(r, &p); err != nil {
+		httpErr(w, err)
+		return
+	}
+	if err := p.check(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	c, err := a.store.setPick(user, r.PathValue("id"), p)
+	if err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	c.Messages = nil
+	writeJSON(w, c)
+}
+
 func (a *app) deleteConversation(w http.ResponseWriter, r *http.Request, user string) {
 	if err := a.store.delete(user, r.PathValue("id")); err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
@@ -379,6 +401,18 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 		http.Error(w, "no such conversation", http.StatusNotFound)
 		return
 	}
+	// A new chat's model and effort, picked before its first message,
+	// come with that message.
+	if q := r.URL.Query(); newConv && (q.Get("model") != "" || q.Get("effort") != "") {
+		p := modelPick{q.Get("model"), q.Get("effort")}
+		if err := p.check(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if c, err := a.store.setPick(user, conv.ID, p); err == nil {
+			conv = c
+		}
+	}
 	if !a.spend(w, user) {
 		return
 	}
@@ -443,7 +477,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 	replied := make(chan replyResult, 1)
 	go func() {
 		set := a.settings.get(userHash(user))
-		you := prefs{TZ: set.Timezone, Name: set.Name, Prompt: set.Prompts.Chat, Model: set.Model, Effort: set.Effort,
+		you := prefs{TZ: set.Timezone, Name: set.Name, Prompt: set.Prompts.Chat, Model: orDefault(conv.Model, set.Model), Effort: orDefault(conv.Effort, set.Effort),
 			spent: func(m *anthropic.Message) { a.usage.addMessage(userHash(user), "chat", m) }}
 		if you.TZ == "" {
 			you.TZ = r.Header.Get("X-Timezone")
