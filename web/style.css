@@ -121,6 +121,10 @@ body.app { display: flex; height: 100dvh; overflow: hidden; }
 .msg.bot .logo { margin-top: 1px; }
 .msg.bot .body { flex: 1; min-width: 0; padding-top: 3px; }
 .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Streamed text and a worker's new lines fade in as they arrive. */
+.fade-in { animation: fade-in .45s ease-out both; }
+@keyframes fade-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .fade-in { animation: none; } }
 .msg .meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: var(--muted); }
 .msg .meta svg { width: 13px; height: 13px; }
 .msg.user .meta { justify-content: flex-end; }

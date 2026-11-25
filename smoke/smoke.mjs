@@ -181,20 +181,37 @@ pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no s
 // back to off. The gear opens its settings.
 // The Leader's reply streams into its bubble a piece at a time, like a
 // conversation's, and ends as the saved post with its read-aloud button.
+console.log("a conversation streams");
+pageErrors = [];
+await evaluate(`location.hash = ""`);
+await sleep(1000);
+await evaluate(`(() => {
+  window.__cfade = false;
+  new MutationObserver(() => { window.__cfade ||= !!document.querySelector("#log .msg.bot .text .fade-in"); })
+    .observe(document.getElementById("log"), { childList: true, subtree: true });
+  const i = document.getElementById("input"); i.value = "fade check"; i.dispatchEvent(new Event("input")); document.getElementById("composer").requestSubmit();
+})()`);
+try {
+  await until("the conversation's reply", async () => await evaluate(`!inflight && !!document.querySelector("#log .msg.bot .actions button")`), 15000);
+  (await evaluate(`window.__cfade`)) ? pass("the reply's text fades in") : fail("conversation reply did not fade in");
+} catch (e) { fail(e.message); }
+pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
+
 console.log("the Leader streams");
 pageErrors = [];
 await evaluate(`location.hash = "#/p/${proj.id}/chat"`);
 await sleep(1200);
 await evaluate(`(() => {
   window.__lens = new Set();
-  new MutationObserver(() => { const b = [...document.querySelectorAll("#log .msg.bot")].pop(); if (b) window.__lens.add(b.textContent.length); })
+  new MutationObserver(() => { const b = [...document.querySelectorAll("#log .msg.bot")].pop(); if (b) { window.__lens.add(b.textContent.length); window.__fade ||= !!b.querySelector(".text .fade-in"); } })
     .observe(document.getElementById("log"), { childList: true, subtree: true, characterData: true });
   const i = document.getElementById("input"); i.value = "Add a ticket for the readme"; i.dispatchEvent(new Event("input")); document.getElementById("composer").requestSubmit();
 })()`);
 try {
   await until("the Leader's reply", async () => await evaluate(`!leaderBusy && [...document.querySelectorAll("#log .msg.bot")].pop()?.querySelector(".actions button") != null`), 15000);
-  const l = await evaluate(`({ sizes: window.__lens.size, chips: [...document.querySelectorAll("#log .msg.bot")].pop().querySelectorAll(".lacts .chip").length, voiceText: document.getElementById("voice").textContent.trim() })`);
+  const l = await evaluate(`({ sizes: window.__lens.size, chips: [...document.querySelectorAll("#log .msg.bot")].pop().querySelectorAll(".lacts .chip").length, voiceText: document.getElementById("voice").textContent.trim(), fade: !!window.__fade })`);
   l.sizes >= 4 ? pass(`the reply arrived in pieces (${l.sizes} sizes)`) : fail("Leader reply not streamed: " + JSON.stringify(l));
+  l.fade ? pass("the streamed text fades in") : fail("no fade-in spans while streaming");
   l.chips >= 1 ? pass("its actions shown as chips") : fail("no Leader chips: " + JSON.stringify(l));
   l.voiceText === "" ? pass("the voice button is an icon only") : fail("voice button has words: " + l.voiceText);
 } catch (e) { fail(e.message); }

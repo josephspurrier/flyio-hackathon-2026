@@ -293,6 +293,26 @@ function renderConversation(c) {
 
 // ---- conversations ----
 
+// appendFade adds streamed text as its own span, which fades in (see
+// .fade-in), so a reply flows onto the screen instead of jumping a word
+// at a time. Saved replies are drawn whole, without it.
+function appendFade(el, text) {
+  const s = make("span", "fade-in");
+  s.textContent = text;
+  el.append(s);
+}
+
+// trimTail drops what re matches (trailing space or newlines) from the end
+// of streamed text, span by span, without flattening the spans still
+// fading in.
+function trimTail(el, re) {
+  for (let n = el.lastChild; n; n = el.lastChild) {
+    n.textContent = n.textContent.replace(re, "");
+    if (n.textContent) return;
+    n.remove();
+  }
+}
+
 // readEvents reads an NDJSON stream (a turn, the Leader's reply), calling
 // fn with each event as it arrives. fn returns false to stop reading.
 async function readEvents(res, fn) {
@@ -502,7 +522,7 @@ async function sendTurn(body, contentType, typed) {
             return false;
           case "searching":
             thinking.remove();
-            textEl.textContent = textEl.textContent.trimEnd();
+            trimTail(textEl, /\s+$/);
             chip = make("div", "chip live");
             chip.append(icon("search"), document.createTextNode("Searching the web"));
             bot.body.insertBefore(chip, bot.body.querySelector(".meta"));
@@ -519,7 +539,8 @@ async function sendTurn(body, contentType, typed) {
             thinking.remove();
             if (chip) { chip.classList.remove("live"); chip.lastChild.textContent = "Searched the web"; }
             // A block starts after a search with a newline; it is not shown.
-            textEl.textContent += textEl.textContent === "" ? ev.text.replace(/^\s+/, "") : ev.text;
+            const t = textEl.textContent === "" ? ev.text.replace(/^\s+/, "") : ev.text;
+            if (t) appendFade(textEl, t);
             gotText = true;
             if (!speaking()) setStatus("thinking", "Writing");
             scrollDown();
@@ -550,7 +571,7 @@ async function sendTurn(body, contentType, typed) {
     if (e.name !== "AbortError") addError("Connection lost: " + e.message);
   } finally {
     thinking.remove();
-    for (const t of bot.body.querySelectorAll(".text")) t.textContent = t.textContent.replace(/\n+$/, "");
+    for (const t of bot.body.querySelectorAll(".text")) trimTail(t, /\n+$/);
     if (id !== turnId) {
       // Interrupted: what was written stays on screen, marked, but is not
       // saved, so it will not come back when the conversation is reopened.

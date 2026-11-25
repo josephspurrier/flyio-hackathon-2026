@@ -26,8 +26,8 @@ link, and a project's Chat, Board, Decisions and New project at desktop
 and phone widths, adds a worker that finishes a ticket and opens its
 page (nested under its project in the sidebar, the composer addressed to
 it), sends it a message and waits for its answer and the read-aloud
-button, opens its gear, types to a project's Leader and checks the reply
-arrives in pieces with its chips (and that the Voice button is an icon
+button, opens its gear, types a message in a new conversation and to a project's Leader and
+checks each reply fades in as it streams (the Leader's in pieces, with its chips) (and that the Voice button is an icon
 only), leaves a project and a worker page from the sidebar, changes the
 hash in place, and fails on any script error or a part that did not load. It
 also throws an error in the page on purpose and expects the server to log

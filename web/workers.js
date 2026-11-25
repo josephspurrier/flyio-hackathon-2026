@@ -26,6 +26,7 @@ const wk = {
 let workerName = "";     // the open worker; "" when none
 let wkSent = "";         // the chat id sent from this page and not yet read aloud
 let workersOn = true;    // false when the server has no Sprites token
+let workerLines = 0;     // messages in the log at the last redraw: newer ones fade in
 let workerShown = "";    // what the log shows, so a poll redraws only on change
 let workerTimer = 0;
 let wkChosen = "";       // a project picked while the worker is off, kept until a mode is set
@@ -220,6 +221,11 @@ function renderWorker(pg) {
     if (l.kind === "replied" && last) { addActions(last); last = null; }
     if (l.kind !== "text" && l.kind !== "tool" && l.kind !== "replied") last = null;
   }
+  // A worker's lines arrive whole (by poll), so the new ones fade in as a
+  // block, the way streamed text does elsewhere. Not on the first draw.
+  const n = el.log.childElementCount;
+  if (workerShown) for (const m of [...el.log.children].slice(workerLines)) m.classList.add("fade-in");
+  workerLines = n;
   // A message waiting for its answer: queued behind a ticket, or being
   // worked on now.
   if (w.chat) {

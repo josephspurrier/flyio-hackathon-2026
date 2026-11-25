@@ -495,7 +495,7 @@ async function leaderSend(text, user) {
         case "delta":
           thinking.remove();
           said += ev.text;
-          bot.textEl.textContent = said;
+          appendFade(bot.textEl, ev.text);
           if (!speaking()) setStatus("thinking", "Writing");
           scrollDown();
           break;
