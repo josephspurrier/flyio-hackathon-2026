@@ -54,6 +54,8 @@ type Event struct {
 	Text   string    `json:"text"`
 	Commit string    `json:"commit,omitempty"`
 	Failed bool      `json:"failed,omitempty"` // for result: the step failed
+	// Options are a question's choices, shown to the user as buttons.
+	Options []string `json:"options,omitempty"`
 }
 
 type Config struct {
@@ -257,7 +259,7 @@ Do the ticket completely, then call finish with a short summary of what you did 
 
 - Stay inside the project folder the ticket names. Other folders belong to other projects.
 - Check your work: run the code or its tests before you finish.
-- If something is genuinely unclear and a wrong guess would waste the work (a product choice, not a detail you can decide), call ask_user with one specific question and stop. Otherwise make a reasonable choice and mention it in the summary.
+- If something is genuinely unclear and a wrong guess would waste the work (a product choice, not a detail you can decide), call ask_user with one specific question, its choices in options, and stop. Otherwise make a reasonable choice and mention it in the summary.
 - Keep the code small and plain. No secrets in files.`
 
 var tools = []anthropic.ToolUnionParam{
@@ -274,7 +276,8 @@ var tools = []anthropic.ToolUnionParam{
 	tool("grep", "Search file contents with a regular expression (grep -rnE), in a folder or file.",
 		map[string]any{"pattern": str("The expression."), "path": str("Folder or file; the repository root if left out.")}, "pattern"),
 	tool("ask_user", "Ask the person who owns the project one question and stop work until they answer. Only for a real decision you cannot make yourself.",
-		map[string]any{"question": str("One specific question, with the options if there are any.")}, "question"),
+		map[string]any{"question": str("One specific question. The choices go in options, not here."),
+			"options": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "The choices, 2 to 4, each a short complete answer. Leave out only for an open question."}}, "question"),
 	tool("finish", "The ticket is done: commit and push the changes, and report.",
 		map[string]any{"summary": str("What you did and how to try it, in a few sentences.")}, "summary"),
 }
@@ -299,6 +302,7 @@ func (w *worker) loop(ctx context.Context, m Message, repo string, msgs []anthro
 		msgs = append(msgs, msg.ToParam())
 		var results []anthropic.ContentBlockParamUnion
 		askID, question, summary, finished := "", "", "", false
+		var options []string
 		for _, block := range msg.Content {
 			switch b := block.AsAny().(type) {
 			case anthropic.TextBlock:
@@ -311,6 +315,14 @@ func (w *worker) loop(ctx context.Context, m Message, repo string, msgs []anthro
 				switch b.Name {
 				case "ask_user":
 					askID, question = b.ID, s(in, "question")
+					options = nil
+					if a, ok := in["options"].([]any); ok {
+						for _, x := range a {
+							if o, ok := x.(string); ok {
+								options = append(options, o)
+							}
+						}
+					}
 					continue
 				case "finish":
 					finished, summary = true, s(in, "summary")
@@ -343,7 +355,7 @@ func (w *worker) loop(ctx context.Context, m Message, repo string, msgs []anthro
 			if err := os.WriteFile(w.statePath(m.Ticket), b, 0o600); err != nil {
 				return Event{}, err
 			}
-			return Event{Kind: "question", Ticket: m.Ticket, Text: clip(question, 2000)}, nil
+			return Event{Kind: "question", Ticket: m.Ticket, Text: clip(question, 2000), Options: options}, nil
 		}
 		msgs = append(msgs, anthropic.NewUserMessage(results...))
 	}
@@ -603,7 +615,7 @@ func (f *fakeModel) next(_ context.Context, chat bool, msgs []anthropic.MessageP
 	var content string
 	switch {
 	case len(msgs) == 1 && strings.Contains(strings.ToLower(first), "ask"):
-		content = fmt.Sprintf(`[{"type":"text","text":"One question first."},{"type":"tool_use","id":"ask%d","name":"ask_user","input":{"question":"Blue or green?"}}]`, f.n)
+		content = fmt.Sprintf(`[{"type":"text","text":"One question first."},{"type":"tool_use","id":"ask%d","name":"ask_user","input":{"question":"Blue or green?","options":["Blue","Green"]}}]`, f.n)
 	case !hasWrite(msgs):
 		body := "Work for " + ticket
 		if asked {

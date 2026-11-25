@@ -462,7 +462,7 @@ func (d *drivers) apply(owner string, w *workerRec, e worker.Event) {
 			t.log(e.Kind, e.Text)
 		case "question":
 			t.log("question", e.Text)
-			dc := p.addDecision(t.ID, e.Text, "worker")
+			dc := p.addDecision(t.ID, e.Text, "worker", e.Options)
 			t.Status, t.Decision = stBlocked, dc.ID
 		case "done":
 			t.log("done", e.Text)

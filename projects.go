@@ -101,6 +101,7 @@ type decision struct {
 	ID       string    `json:"id"` // D-1, D-2...
 	Ticket   string    `json:"ticket,omitempty"`
 	Question string    `json:"question"`
+	Options  []string  `json:"options,omitempty"` // shown as buttons; the user can still write their own answer
 	Status   string    `json:"status"`
 	Thread   []post    `json:"thread"`
 	Updated  time.Time `json:"updated"`
@@ -167,13 +168,30 @@ func (p *project) addTicket(title, body, status string) *ticket {
 	return t
 }
 
-func (p *project) addDecision(ticketID, question, from string) *decision {
+func (p *project) addDecision(ticketID, question, from string, options []string) *decision {
 	p.NextDecision++
 	now := time.Now().UTC()
 	d := &decision{ID: fmt.Sprintf("D-%d", p.NextDecision), Ticket: ticketID, Question: clip(question, 2000),
-		Status: dOpen, Updated: now, Thread: []post{{From: from, Text: clip(question, 2000), At: now}}}
+		Options: cleanOptions(options), Status: dOpen, Updated: now, Thread: []post{{From: from, Text: clip(question, 2000), At: now}}}
 	p.Decisions = append(p.Decisions, d)
 	return d
+}
+
+// cleanOptions keeps up to maxOptions distinct, non-empty choices.
+const maxOptions = 6
+
+func cleanOptions(in []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, o := range in {
+		o = clip(strings.TrimSpace(o), 300)
+		if o == "" || seen[o] || len(out) == maxOptions {
+			continue
+		}
+		seen[o] = true
+		out = append(out, o)
+	}
+	return out
 }
 
 func (t *ticket) log(kind, text string) {

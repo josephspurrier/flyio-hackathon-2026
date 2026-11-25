@@ -74,6 +74,14 @@ SDK models projects, tickets or decisions, so that is our own state.
   the board (tickets, open decisions, workers), rebuilt every round. A
   ticket sent back goes to any free worker, with the review notes: each
   ticket starts from a fresh clone, so no worker has an advantage.
+- **Both `ask_user` tools take `options`** (2 to 4 short, complete
+  answers; up to 6 kept, deduplicated), stored on the decision and shown
+  as buttons beside an Other box and a "Chat with the Leader about this"
+  button. A button posts the option's text as the answer, through the same
+  route as a typed one, so the Leader's side did not change. Talking it
+  over is a plain Leader chat message naming the decision; the Leader's
+  instructions say to resolve it there once settled. The question no
+  longer repeats the options, so they are not shown twice.
 - **The worker's tools** are bash (120 s), read_file, write_file,
   edit_file, glob, grep, ask_user and finish, run by Sonnet 5.5 at medium
   effort (`WORKER_MODEL`, `WORKER_EFFORT`), up to 60 rounds a ticket. Each

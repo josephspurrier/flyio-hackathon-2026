@@ -336,25 +336,46 @@ function renderDecisions() {
       card.append(p);
     }
     if (d.status === "open") {
+      // The choices as buttons, then a free answer (Other), then a way to
+      // talk it over with the Leader in the project's chat.
+      const send = async (text, btn) => {
+        for (const x of card.querySelectorAll("button")) x.disabled = true;
+        try { project = await post(`/api/projects/${project.id}/decisions/${d.id}`, { text }); render(); loadProjects(); }
+        catch (err) { pjError(err.message); for (const x of card.querySelectorAll("button")) x.disabled = false; btn?.focus(); }
+      };
+      if (d.options?.length) {
+        const opts = make("div", "dopts");
+        d.options.forEach((o, i) => {
+          const b = make("button", "dopt");
+          b.type = "button";
+          b.append(make("span", "dkey", String.fromCharCode(65 + i)), richText(o));
+          b.addEventListener("click", () => send(o, b));
+          opts.append(b);
+        });
+        card.append(opts);
+      }
       const f = make("form", "dreply");
       const ta = make("textarea");
       ta.rows = 2;
-      ta.placeholder = "Your answer";
+      ta.placeholder = d.options?.length ? "Other: write your own answer" : "Your answer";
       ta.dataset.id = d.id;
       ta.value = drafts[d.id] || "";
       const b = make("button", "btn primary", "Answer");
       f.append(ta, b);
-      f.addEventListener("submit", async (e) => {
+      f.addEventListener("submit", (e) => {
         e.preventDefault();
-        if (!ta.value.trim()) return;
-        b.disabled = true;
-        try { project = await post(`/api/projects/${project.id}/decisions/${d.id}`, { text: ta.value }); ta.value = ""; render(); loadProjects(); }
-        catch (err) { pjError(err.message); b.disabled = false; }
+        if (ta.value.trim()) send(ta.value);
       });
       ta.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit(); }
       });
-      card.append(f);
+      const talk = make("button", "btn dtalk", "Chat with the Leader about this");
+      talk.type = "button";
+      talk.addEventListener("click", () => {
+        if (leaderBusy) { pjError("The Leader is still answering. Try again in a moment."); return; }
+        projectSay(`I'd like to talk through ${d.id} before I answer it.\n\n> ${d.question.replace(/\n/g, "\n> ")}`);
+      });
+      card.append(f, talk);
       if (focused === d.id) setTimeout(() => ta.focus(), 0);
     }
     pj.decisions.append(card);

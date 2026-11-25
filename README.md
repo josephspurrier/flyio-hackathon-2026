@@ -47,6 +47,11 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   pushes from a chat only when you ask. A worker that needs you asks
   a decision (the badge counts them); the Leader reviews finished work and
   approves it or sends it back.
+- **Decisions with choices.** A question from the Leader or a worker
+  comes with its options as buttons (A, B, ...): one click answers. Other
+  takes a written answer, and "Chat with the Leader about this" opens the
+  project's chat with a message naming the decision, so you can talk it
+  over; the Leader resolves it once you agree.
 - **Editable project description.** The pencil beside a project's views
   edits it; the Leader gets an Update in its chat and each worker on the
   project a line on its page, and both work from the new one (no reply

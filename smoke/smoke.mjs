@@ -313,6 +313,37 @@ if (process.env.SHOTS) {
 }
 pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
 
+// A decision with choices: a button per option, Other, and a way to talk
+// it over with the Leader. The fake Leader asks on "ask me".
+console.log("decision choices");
+pageErrors = [];
+await call(`/api/projects/${proj.id}/leader`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "ask me about the color" }) });
+await evaluate(`location.hash = "#/p/${proj.id}/decisions"`);
+try {
+  await until("the choices", async () => (await evaluate(`document.querySelectorAll("#project-decisions .decision.open .dopt").length`)) === 2, 8000);
+  pass("an open decision shows its options as buttons");
+  const other = await evaluate(`document.querySelector("#project-decisions .decision.open textarea").placeholder`);
+  other.startsWith("Other") ? pass("Other takes a written answer") : fail("placeholder: " + other);
+  if (process.env.SHOTS) {
+    const { result } = await cdp("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(process.env.SHOTS, "decision-options-1400.png"), Buffer.from(result.data, "base64"));
+  }
+  const did = await evaluate(`(() => { const c = [...document.querySelectorAll("#project-decisions .decision.open")].find((c) => c.querySelector(".dopt")); c.querySelector(".dtalk").click(); return c.querySelector("header strong").textContent.split(" ")[0]; })()`);
+  await until("the chat message", async () => await evaluate(`location.hash.endsWith("/chat") && [...document.querySelectorAll("#log .msg.user")].some((m) => m.textContent.includes("talk through ${did}"))`), 8000);
+  pass("Chat with the Leader opens the chat and tells the Leader which decision");
+  await until("the Leader's turn", async () => !(await evaluate(`leaderBusy`)), 15000);
+  await evaluate(`location.hash = "#/p/${proj.id}/decisions"`);
+  await until("the decision again", async () => await evaluate(`!!document.querySelector("#project-decisions .decision.open .dopt")`), 8000);
+  await evaluate(`[...document.querySelectorAll("#project-decisions .decision.open")].find((c) => c.querySelector("header strong").textContent.split(" ")[0] === "${did}").querySelector(".dopt").click()`);
+  await until("the answer", async () => {
+    const pr = await call(`/api/projects/${proj.id}`).then((r) => r.json());
+    const d = pr.decisions.find((x) => x.id === did);
+    return d && d.status !== "open" && d.thread.some((x) => x.from === "user" && x.text === "Red");
+  }, 15000);
+  pass("an option button answers with that option");
+} catch (e) { fail(e.message); }
+pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
+
 // Markdown in replies: the block and inline forms Claude writes.
 console.log("markdown");
 const SAMPLE = "Intro with **bold**, *it*, `code` and [a link](https://example.com).\n\n- **Ready:** one\n- two\n  - nested\n1. first\n2. second\n\n## Head\n\n```\ngo run .\n```\n> quoted";

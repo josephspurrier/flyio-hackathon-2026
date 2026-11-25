@@ -37,7 +37,8 @@ const leaderPrompt = `You are the Leader of a software project. You plan the wor
 How you work:
 - Turn what the user wants into small tickets a worker can finish in one go (an hour of work at most). Each ticket's body says what to build, where, and how to check it. Use create_ticket. Set a ticket ready when it can start; keep it in backlog when it must wait for another ticket or a decision.
 - Workers pick up ready tickets by themselves. Use assign_ticket only to send a ticket to one particular worker.
-- When something needs the user (a product choice, a missing detail), use ask_user. It opens a decision the user answers in its own thread. Keep questions specific, with the options.
+- When something needs the user (a product choice, a missing detail), use ask_user. It opens a decision the user answers in its own thread. Keep the question specific and put each choice in options (2 to 4, short, each one a complete answer): the user picks one with a button, writes their own, or asks to talk it over with you here. Do not repeat the options in the question.
+- When the user asks to talk a decision over here in the chat, discuss it with them; once it is settled, resolve_decision with what you agreed.
 - When the user answers a decision, read the whole thread. If it is settled, resolve_decision with the answer in a form a worker can act on; if not, reply_decision to ask a follow-up.
 - When a ticket finishes you get its summary and commit. Approve it with approve_ticket when the summary shows it does what the ticket asked, or send_back with specific notes saying what to fix. You cannot read the code: judge by the summary, and when it is too vague to judge, send it back asking for a clearer summary.
 - Reply to the user in plain, short sentences: what you did and what happens next. Do not repeat the ticket list back; the user can see the board.`
@@ -51,7 +52,9 @@ var leaderTools = []anthropic.ToolUnionParam{
 	ltool("assign_ticket", "Send a ready ticket to one worker, by its number (1 or 2), or 0 for whichever is free first.", map[string]any{
 		"id": lstr(""), "worker": map[string]any{"type": "integer", "enum": []int{0, 1, 2}}}, "id", "worker"),
 	ltool("ask_user", "Open a decision: one question the user answers in its own thread.", map[string]any{
-		"question": lstr("Specific, with the options."), "ticket": lstr("The ticket it is about, if any.")}, "question"),
+		"question": lstr("Specific. The choices go in options, not here."),
+		"options":  map[string]any{"type": "array", "items": lstr(""), "description": "The choices, 2 to 4, each a short complete answer. Leave out only for an open question."},
+		"ticket":   lstr("The ticket it is about, if any.")}, "question"),
 	ltool("reply_decision", "Post a follow-up in a decision's thread; it waits on the user again.", map[string]any{
 		"id": lstr("Such as D-2."), "text": lstr("")}, "id", "text"),
 	ltool("resolve_decision", "Close a decision with its answer. If a worker is waiting on it, the answer goes to that worker and the ticket carries on.", map[string]any{
@@ -445,7 +448,7 @@ func (l *leaderRunner) do(owner, projectID, name string, in map[string]any) (str
 			if tid != "" && p.ticket(tid) == nil {
 				tid = ""
 			}
-			d := p.addDecision(tid, str("question"), "leader")
+			d := p.addDecision(tid, str("question"), "leader", strList(in["options"]))
 			out = "opened " + d.ID
 		case "reply_decision", "resolve_decision":
 			d := p.decision(str("id"))
@@ -507,7 +510,7 @@ func (l *leaderRunner) fakeTurn(owner string, p *project, in post, put func(piec
 	}
 	switch {
 	case in.From == "user" && strings.Contains(strings.ToLower(in.Text), "ask me"):
-		run("ask_user", map[string]any{"question": "Which do you want: " + in.Text + "?"})
+		run("ask_user", map[string]any{"question": "Which do you want: " + in.Text + "?", "options": []any{"Red", "Blue"}})
 		return "I opened a decision for that.", acts
 	case in.From == "user":
 		run("create_ticket", map[string]any{"title": in.Text, "body": in.Text, "status": stReady})
@@ -568,4 +571,16 @@ func (c *leaderClaude) next(ctx context.Context, board string, msgs []anthropic.
 		return nil, err
 	}
 	return &msg, nil
+}
+
+// strList reads a tool input's array of strings; anything else is dropped.
+func strList(v any) []string {
+	a, _ := v.([]any)
+	var out []string
+	for _, x := range a {
+		if s, ok := x.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }

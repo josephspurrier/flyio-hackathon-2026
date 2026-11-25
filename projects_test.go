@@ -27,7 +27,7 @@ func TestProjectStore(t *testing.T) {
 	}
 	s.update(owner, p.ID, func(p *project) error {
 		p.addTicket("one", "", stReady)
-		p.addDecision("T-1", "Blue?", "worker")
+		p.addDecision("T-1", "Blue?", "worker", nil)
 		return nil
 	})
 	l, _ := s.list(owner)
