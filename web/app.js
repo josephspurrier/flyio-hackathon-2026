@@ -343,7 +343,7 @@ function renderList() {
       // Each day group folds on a click; the open conversation's never hides.
       shut = folded("group:" + g);
       const h = make("div", "group" + (shut ? " shut" : ""));
-      h.append(icon("chevron"), g);
+      h.append(g, icon("chevron"));
       h.setAttribute("role", "button");
       h.tabIndex = 0;
       h.setAttribute("aria-expanded", String(!shut));

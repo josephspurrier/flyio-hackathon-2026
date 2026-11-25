@@ -75,7 +75,6 @@ function renderProjectList() {
     fold.setAttribute("aria-expanded", String(!shut));
     fold.setAttribute("aria-label", (shut ? "Show" : "Hide") + " the workers of " + p.name);
     fold.addEventListener("click", () => { setFolded("project:" + p.id, !shut); renderProjectList(); });
-    row.append(fold);
     const a = make("a", "", p.name);
     a.href = `#/p/${p.id}/chat`;
     a.title = p.name;
@@ -87,6 +86,9 @@ function renderProjectList() {
       n.addEventListener("click", () => openProject(p.id, "decisions"));
       row.append(n);
     }
+    // The chevron sits at the row's end, as Claude's sidebar does, so the
+    // project's name lines up with the chats above it.
+    row.append(fold);
     pj.list.append(row);
     if (!shut) for (const w of mine) pj.list.append(workerRow(w, true));
   }

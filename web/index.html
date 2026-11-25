@@ -54,12 +54,12 @@
   <!-- Three levels: chats, projects (each with its workers under it), and
        the workers no project has. Each heading folds its list (app.js). -->
   <div class="side-scroll">
-    <div class="side-head"><button type="button" class="side-fold" data-fold="chats" aria-expanded="true" aria-controls="conversations"><svg><use href="#i-chevron"/></svg>Chats</button></div>
+    <div class="side-head"><button type="button" class="side-fold" data-fold="chats" aria-expanded="true" aria-controls="conversations">Chats<svg><use href="#i-chevron"/></svg></button></div>
     <nav id="conversations" class="conversations" aria-label="Chats"></nav>
-    <div class="side-head"><button type="button" class="side-fold" data-fold="projects" aria-expanded="true" aria-controls="projects-list"><svg><use href="#i-chevron"/></svg>Projects</button><span id="projects-count" class="count alert"></span>
+    <div class="side-head"><button type="button" class="side-fold" data-fold="projects" aria-expanded="true" aria-controls="projects-list">Projects<svg><use href="#i-chevron"/></svg></button><span id="projects-count" class="count alert"></span>
       <button id="new-project" class="icon-btn" title="New project" aria-label="New project"><svg><use href="#i-plus"/></svg></button></div>
     <nav id="projects-list" class="projects-list" aria-label="Projects"></nav>
-    <div id="workers-head" class="side-head"><button type="button" class="side-fold" data-fold="workers" aria-expanded="true" aria-controls="workers-list"><svg><use href="#i-chevron"/></svg>Workers</button>
+    <div id="workers-head" class="side-head"><button type="button" class="side-fold" data-fold="workers" aria-expanded="true" aria-controls="workers-list">Workers<svg><use href="#i-chevron"/></svg></button>
       <button id="new-worker" class="icon-btn" title="Add a worker (starts a Sprite, about a minute)" aria-label="Add a worker"><svg><use href="#i-plus"/></svg></button></div>
     <nav id="workers-list" class="workers-list" aria-label="Workers without a project"></nav>
   </div>
