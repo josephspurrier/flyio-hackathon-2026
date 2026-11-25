@@ -216,7 +216,21 @@ SDK models projects, tickets or decisions, so that is our own state.
   wake it. No hub-side delete is needed for that reason. Each worker run holds its Sprite
   (`worker-run`), and the hub's dispatcher holds its own (`hub-workers`)
   while any worker has a ticket or a chat, since a paused hub reads no
-  outbox and assigns nothing.
+  outbox and assigns nothing. The hub's own file reads of an idle
+  worker's outbox do not wake it either (three full reads of a paused
+  worker, measured 2026-11-25, left it "warm").
+- **The page lets the hub sleep:** each request to the hub's URL is
+  activity, and the page used to poll every 1 to 3 s on a worker page or
+  board and every 10 s otherwise, so an open tab kept the hub up (and
+  billed) for as long as it was open. Now every poll asks `busyNow`
+  (`web/app.js`): a worker holding a ticket or a chat or setting up, or a
+  20 s grace after any POST, a finished Leader reply or the tab being
+  shown (`markActive`), long enough for the hub to hand out a ticket a
+  change readied. The board also keeps polling while a ticket is in
+  progress. When nothing is busy the polls stop, and `markActive` starts
+  them again. The trade: a change made from elsewhere (another device, a
+  worker added by the Leader on another tab) shows only when the tab is
+  shown again or something is done here.
 - **Priority:** the order of a project's `tickets` is the priority. A
   worker takes its ready tickets top first and the board shows each
   column in that order. The board reorders by drag and drop (pointer

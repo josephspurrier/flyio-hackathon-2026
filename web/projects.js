@@ -1043,6 +1043,7 @@ async function leaderSend(text, user) {
   } finally {
     thinking.remove();
     leaderBusy = false;
+    markActive(); // its tools may have started a worker or readied a ticket
     if (inflight === ctl) inflight = null;
     updateSend();
   }
@@ -1130,19 +1131,23 @@ async function refresh() {
   render();
 }
 
+// poll refreshes an open board every 3 s while there is work to watch
+// (busyNow, or a ticket in progress), and stops when there is none:
+// markActive starts it again.
 function poll() {
   clearTimeout(pollTimer);
   if (!projectId) return;
   pollTimer = setTimeout(async () => {
     if (document.visibilityState === "visible") {
-      await refresh();
-      loadProjects();
+      await Promise.all([refresh(), loadProjects(), loadWorkers()]);
     }
-    poll();
+    if (busyNow() || project?.tickets?.some((t) => t.status === "in_progress")) poll();
   }, 3000);
 }
+onWake(() => { if (projectId) poll(); });
 
-// The sidebar badge counts decisions waiting on the user, checked each
-// minute while no project is open (an open one is polled anyway).
+// The sidebar badge counts decisions waiting on the user. Decisions come
+// from workers, so it is checked while one is busy (with the worker dots,
+// in workers.js) and whenever the tab is shown.
 loadProjects();
-setInterval(() => { if (!projectId && document.visibilityState === "visible") loadProjects(); }, 60000);
+onWake(() => { if (!projectId && document.visibilityState === "visible") loadProjects(); });

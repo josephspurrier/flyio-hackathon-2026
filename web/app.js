@@ -337,8 +337,32 @@ async function readEvents(res, fn) {
 async function api(path, opts) {
   const res = await fetch(path, opts);
   if (res.status === 401) { location.href = "/login"; throw new Error("signed out"); }
+  if (opts?.method && opts.method !== "GET") markActive();
   return res;
 }
+
+// The hub's Sprite pauses about 30 s after its last request, and every
+// poll is a request: a page that polled on a timer kept it up (and billed)
+// for as long as it was open. So the page polls only while something is
+// happening: a worker holds a ticket or a chat or is setting up, or for
+// a short grace after the user (or the Leader) did something, long enough
+// for the hub to hand out a ticket. Otherwise it stays quiet, and catches
+// up when the tab is shown again.
+let activeUntil = 0;
+const ACTIVE_GRACE = 20000;
+const wakers = [];
+function onWake(f) { wakers.push(f); }
+function markActive() {
+  activeUntil = Date.now() + ACTIVE_GRACE;
+  for (const f of wakers) f();
+}
+function busyNow() {
+  return Date.now() < activeUntil ||
+    (typeof workerList !== "undefined" && workerList.some((w) => w.ticket || w.chat || w.state === "setting up"));
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") markActive();
+});
 
 function group(updated) {
   const d = new Date(updated), now = new Date();

@@ -75,6 +75,10 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   and the hub holds its own Sprite up while any worker is busy. The hold
   is a 1 minute task refreshed only while the run makes progress, so an
   idle, crashed or hung worker goes back to sleep within minutes.
+- **An open page lets the hub sleep.** Every request to the hub keeps it
+  awake, so the page polls only while a worker is busy or setting up, or
+  for 20 s after you do something. An idle tab sends nothing, and catches
+  up when you show it again.
 - **The Leader offers to start workers.** When tickets are ready and no
   worker is on, the Leader ends its reply with "Shall I start worker 1?"
   (or asks you to add one); say yes and it turns the worker on

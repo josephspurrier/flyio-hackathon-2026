@@ -596,6 +596,9 @@ wk.remove.addEventListener("click", async () => {
   newConversation(true);
 });
 
+// pollWorker refreshes the worker page while something is happening
+// (busyNow, a message sent from here awaiting its reply) and stops when
+// nothing is: markActive starts it again (busyNow in app.js says why).
 function pollWorker() {
   clearTimeout(workerTimer);
   if (!workerName) return;
@@ -604,11 +607,19 @@ function pollWorker() {
       await Promise.all([loadWorkers(), loadProjects()]);
       await refreshWorker();
     }
-    pollWorker();
+    if (wkSent || busyNow()) pollWorker();
   }, wkSent || workerList.find((w) => w.name === workerName)?.chat ? 1000 : 3000);
 }
+onWake(() => { if (workerName) pollWorker(); });
 
-// The sidebar's dots, checked every 10 s while no worker page is open (an
-// open one is polled anyway).
+// The sidebar's dots (and the decisions badge), checked every 10 s while
+// a worker is busy and no worker page or board is open (those poll
+// anyway); nothing is fetched while all is idle.
 loadWorkers();
-setInterval(() => { if (!workerName && workersOn && document.visibilityState === "visible") loadWorkers(); }, 10000);
+setInterval(() => {
+  if (!workerName && !projectId && workersOn && document.visibilityState === "visible" && busyNow()) {
+    loadWorkers();
+    loadProjects();
+  }
+}, 10000);
+onWake(() => { if (!workerName && workersOn && document.visibilityState === "visible") loadWorkers(); });

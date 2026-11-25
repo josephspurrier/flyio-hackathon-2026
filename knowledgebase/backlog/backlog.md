@@ -26,6 +26,15 @@ Each item names its first concrete step.
   `tool_use` block starts as an `action` with "Creating a ticket..." and
   replace it when the tool returns; measure with `leader_bench.py` (first
   text and first chip) on a planning message.
+- [ ] **Let the hub sleep while workers run.** The hub holds itself up
+  (`hub-workers`) to read each busy worker's outbox every 2 s. Have the
+  worker POST its events to the hub's URL instead (a request wakes it),
+  and drop the hold; measure the hub's wake time from "warm" and from
+  "cold" first (`sprite info -s hackathon`, then one timed request).
+- [ ] **Skip idle workers' outboxes.** `tick` reads every ready worker on
+  a project each 2 s even when it holds nothing. The reads do not wake a
+  paused worker (measured 2026-11-25) but are wasted calls: read only
+  while it has a ticket, a chat or a stop pending.
 - [ ] **Stream a worker's chat reply.** Today the page polls the worker
   every second and shows the answer once its lines land in the outbox
   (2 s hub poll). Read `services/worker/logs` or a streamed outbox while a

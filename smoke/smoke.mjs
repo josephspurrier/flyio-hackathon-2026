@@ -538,6 +538,23 @@ await evaluate(`location.hash = ""`);
 await sleep(800);
 h = await evaluate(STATE);
 h.title === "New conversation" && h.empty ? pass("empty hash is a new conversation") : fail("empty hash: " + JSON.stringify(h));
+
+// An idle page must stop asking: every request keeps the hub's Sprite
+// awake (busyNow in app.js). With the grace ended and no worker busy, no
+// fetch goes out for longer than the sidebar's 10 s check; showing the
+// tab again makes one.
+console.log("an idle page goes quiet");
+// The smoke's own worker may still be busy: the list is set idle here
+// (nothing refetches it while idle, which is the point).
+await evaluate(`(() => { activeUntil = 0; workerList = workerList.map((w) => ({ ...w, ticket: "", chat: "", state: "ready" })); window.__fetches = 0; const f = window.fetch; window.fetch = (...a) => { window.__fetches++; return f(...a); }; })()`);
+const busy = await evaluate(`busyNow()`);
+await sleep(11000);
+const quiet = await evaluate(`window.__fetches`);
+!busy && quiet === 0 ? pass("an idle page sends nothing for 11 s") : fail("idle page fetched " + quiet + " times");
+await evaluate(`document.dispatchEvent(new Event("visibilitychange"))`);
+await sleep(800);
+const woke = await evaluate(`window.__fetches`);
+woke > quiet ? pass("showing the tab again refreshes") : fail("no refresh on visibilitychange");
 pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
 
 // errors.js: an error thrown on purpose must reach the server's log.

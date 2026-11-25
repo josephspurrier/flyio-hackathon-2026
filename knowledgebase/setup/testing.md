@@ -57,7 +57,8 @@ hash in place, drags a card within a column and to another and checks a
 held one cannot leave its column, renames the project through its sheet,
 checks the first project tab says Leader, that Back and Forward move
 between a project's views, and that worker steps name their tool (and
-the ticket shows as an Assigned card), and fails on any script error or a part that did not load. It
+the ticket shows as an Assigned card), checks an idle page (grace ended, no worker busy) sends no request for
+11 s and that showing the tab again refreshes it, and fails on any script error or a part that did not load. It
 also throws an error in the page on purpose and expects the server to log
 it (see Page errors). It exists because a start-up error (127d1c3) left
 the conversation list empty and the Go tests never run the page; with
