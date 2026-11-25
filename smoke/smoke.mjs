@@ -290,6 +290,29 @@ const kept = await evaluate(`document.getElementById("input").value`);
 kept === "" ? pass("the command is not sent as a message") : fail("input after /clear: " + kept);
 pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
 
+// Editing the description tells the Leader and the project's workers.
+console.log("edit the project description");
+pageErrors = [];
+await evaluate(`location.hash = "#/p/${proj.id}/chat"`);
+await sleep(800);
+await evaluate(`(() => { document.getElementById("project-edit").click(); document.getElementById("brief-text").value = "A tiny smoke game, now in color"; document.getElementById("brief-form").requestSubmit(); })()`);
+try {
+  await until("the Leader's update", async () => await evaluate(`[...document.querySelectorAll("#log .msg")].some((m) => m.textContent.includes("now in color"))`), 8000);
+  const open = await evaluate(`document.getElementById("brief-sheet").open`);
+  const pr = await call(`/api/projects/${proj.id}`).then((r) => r.json());
+  pr.brief === "A tiny smoke game, now in color" && !open ? pass("the description is saved and the Leader's chat shows the change") : fail("brief: " + JSON.stringify({ brief: pr.brief, open }));
+  const wh = await call(`/api/workers/${wkr.name}`).then((r) => r.json());
+  wh.log.some((l) => l.kind === "brief" && l.text.includes("now in color")) ? pass("the project's worker is told") : fail("worker log: " + JSON.stringify(wh.log.map((l) => l.kind)));
+} catch (e) { fail(e.message); }
+if (process.env.SHOTS) {
+  await evaluate(`document.getElementById("project-edit").click()`);
+  await sleep(300);
+  const { result } = await cdp("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(process.env.SHOTS, "project-brief-1400.png"), Buffer.from(result.data, "base64"));
+  await evaluate(`document.getElementById("brief-sheet").close()`);
+}
+pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
+
 // The back button and an edited address change only the hash.
 console.log("hash changes in the same page");
 pageErrors = [];

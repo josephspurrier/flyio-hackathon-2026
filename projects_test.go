@@ -338,3 +338,19 @@ func TestClear(t *testing.T) {
 		t.Fatal("cleared while answering")
 	}
 }
+
+// A changed description is a line on the page of each worker on that
+// project, and none on the others.
+func TestBriefChanged(t *testing.T) {
+	dir := t.TempDir()
+	d := newDrivers(config{Fake: true, DataDir: dir}, newProjectStore(dir), nil)
+	owner := "0123456789abcdef"
+	d.save(owner, []*workerRec{{Name: "w1", Slot: 1, Project: "p1"}, {Name: "w2", Slot: 2, Project: "p2"}})
+	d.briefChanged(owner, "p1", "a game")
+	if h := d.history(owner, "w1"); len(h) != 1 || h[0].Kind != "brief" || h[0].Text != "a game" {
+		t.Fatalf("w1: %+v", h)
+	}
+	if h := d.history(owner, "w2"); len(h) != 0 {
+		t.Fatalf("w2 told: %+v", h)
+	}
+}

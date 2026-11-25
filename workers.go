@@ -526,7 +526,7 @@ func (d *drivers) assign(ctx context.Context, owner string, w *workerRec) error 
 		}
 		pick.Status, pick.Assignee = stInProgress, w.Name
 		pick.log("started", fmt.Sprintf("Given to worker %d.", w.Slot))
-		msg = &worker.Message{Kind: "ticket", Ticket: pick.ID, Folder: p.Slug, Project: p.Name, Title: pick.Title, Body: pick.Body, Notes: pick.Notes}
+		msg = &worker.Message{Kind: "ticket", Ticket: pick.ID, Folder: p.Slug, Project: p.Name, Title: pick.Title, Body: pick.Body, Notes: pick.Notes, Brief: p.Brief}
 		return nil
 	})
 	if errors.Is(err, errNothing) || errors.Is(err, errNoProject) {
@@ -608,6 +608,18 @@ func (d *drivers) answer(owner, projectID, ticketID, text string) error {
 // reply is in; a busy one answers after its ticket, since it works one
 // inbox file at a time. It returns the chat's id, which the reply's events
 // carry.
+// briefChanged tells each worker on the project that its description
+// changed, as a line on the worker's page. The worker itself gets the new
+// description with its next ticket or message (worker.Message.Brief); no
+// answer is asked for, so none is waited on.
+func (d *drivers) briefChanged(owner, project, brief string) {
+	for _, w := range d.list(owner) {
+		if w.Project == project {
+			d.note(owner, w.Name, wlogLine{Kind: "brief", Project: project, Text: brief})
+		}
+	}
+}
+
 // wChatState is the worker's saved chat (worker.chatState); emptying it
 // is how the worker forgets the conversation.
 const wChatState = wDir + "/state/chat.json"
@@ -665,7 +677,7 @@ func (d *drivers) chat(owner, name, text string) (string, error) {
 	}
 	m := worker.Message{Kind: "chat", Chat: id, Text: clip(text, 8000)}
 	if p, err := d.projects.get(owner, w.Project); err == nil && w.Project != "" {
-		m.Project, m.Folder = p.Name, p.Slug
+		m.Project, m.Folder, m.Brief = p.Name, p.Slug, p.Brief
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

@@ -40,6 +40,9 @@ type Message struct {
 	Body    string `json:"body,omitempty"`
 	Notes   string `json:"notes,omitempty"`  // the Leader's review, when sent back
 	Answer  string `json:"answer,omitempty"` // for kind answer
+	// Brief is the project's description as it is now; the user can edit
+	// it, so every ticket and chat carries the current one.
+	Brief string `json:"brief,omitempty"`
 }
 
 // Event is one line of the outbox.
@@ -221,8 +224,25 @@ func (w *worker) handle(ctx context.Context, m Message) (Event, error) {
 	return Event{}, fmt.Errorf("unknown message kind %q", m.Kind)
 }
 
+// briefNote tells the chat about the project description when it is new
+// to the conversation or has changed since it was last told.
+func briefNote(was, now string) string {
+	switch {
+	case now == was:
+		return ""
+	case now == "":
+		return "(The project no longer has a description.)\n\n"
+	case was == "":
+		return "(The project is described as: " + now + ")\n\n"
+	}
+	return "(The user changed the project description. It is now: " + now + ")\n\n"
+}
+
 func ticketPrompt(m Message) string {
 	var b strings.Builder
+	if m.Brief != "" {
+		fmt.Fprintf(&b, "The project %q is described as:\n%s\n\n", m.Project, m.Brief)
+	}
 	fmt.Fprintf(&b, "Ticket %s for the project %q: %s\n\n%s\n\n", m.Ticket, m.Project, m.Title, m.Body)
 	if m.Notes != "" {
 		fmt.Fprintf(&b, "This ticket was sent back after review. The reviewer's notes:\n%s\n\nThe earlier work is already in the repo.\n\n", m.Notes)
@@ -409,6 +429,9 @@ const (
 
 type chatState struct {
 	Turns [][]anthropic.MessageParam `json:"turns"`
+	// Brief is the project description the chat was last told, so a
+	// changed one is passed on once, not with every message.
+	Brief string `json:"brief,omitempty"`
 }
 
 func (w *worker) chat(ctx context.Context, m Message, repo string) (Event, error) {
@@ -429,6 +452,8 @@ func (w *worker) chat(ctx context.Context, m Message, repo string) (Event, error
 	if m.Project != "" {
 		text = fmt.Sprintf("(Your project is %q, in the folder %s/.)\n\n%s", m.Project, m.Folder, text)
 	}
+	text = briefNote(st.Brief, m.Brief) + text
+	st.Brief = m.Brief
 	msgs = append(msgs, anthropic.NewUserMessage(anthropic.NewTextBlock(text)))
 	for round := 0; round < chatRounds; round++ {
 		msg, err := w.model.next(ctx, true, msgs)

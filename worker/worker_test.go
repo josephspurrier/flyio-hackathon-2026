@@ -176,3 +176,19 @@ func TestFailedSuffix(t *testing.T) {
 		}
 	}
 }
+
+func TestBriefNote(t *testing.T) {
+	for _, c := range []struct{ was, now, want string }{
+		{"a", "a", ""},
+		{"", "a", "described as: a"},
+		{"a", "b", "changed the project description. It is now: b"},
+		{"a", "", "no longer has a description"},
+	} {
+		if got := briefNote(c.was, c.now); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("briefNote(%q, %q) = %q", c.was, c.now, got)
+		}
+	}
+	if p := ticketPrompt(Message{Ticket: "T-1", Project: "X", Brief: "a game"}); !strings.Contains(p, "described as:\na game") {
+		t.Errorf("ticket prompt has no brief: %q", p)
+	}
+}

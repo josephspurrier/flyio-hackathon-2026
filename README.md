@@ -47,6 +47,10 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   pushes from a chat only when you ask. A worker that needs you asks
   a decision (the badge counts them); the Leader reviews finished work and
   approves it or sends it back.
+- **Editable project description.** The pencil beside a project's views
+  edits it; the Leader gets an Update in its chat and each worker on the
+  project a line on its page, and both work from the new one (no reply
+  is asked for).
 - **Slash commands.** Type `/` in the message box for the list (the top
   match is highlighted; Enter or Tab fills it in, Enter again runs it).
   `/help` lists them.

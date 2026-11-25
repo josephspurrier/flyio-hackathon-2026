@@ -152,6 +152,17 @@ SDK models projects, tickets or decisions, so that is our own state.
   hover). Waiting shows how many of the project's tickets are ready
   ("waiting · 0 ready"), so a green dot with nothing happening explains
   itself; the worker page polls the project list with the workers for it.
+- **The description can change, and everyone is told without a reply.**
+  `POST /api/projects/{id}` saves it. The Leader already sees the
+  description on its board every round; the change also goes into its
+  conversation as an `event` post so it knows the description moved and
+  from what. No Leader turn runs, so nothing is spent and nothing waits.
+  Workers have no standing context to update: each ticket and chat
+  message now carries the current description (`worker.Message.Brief`,
+  in the ticket prompt), and a chat says it only when it is new or
+  changed since the chat last heard it (`chatState.Brief`, `briefNote`).
+  The worker's page shows a "Project description changed" line. A ticket
+  already running keeps the old description until its next one.
 - **`/clear` starts a new session without deleting the old one.** The
   composer runs a message that is exactly a known command (`web/slash.js`;
   typing `/` lists them with the top match highlighted; Enter or Tab

@@ -136,6 +136,41 @@ func (a *app) getProject(w http.ResponseWriter, r *http.Request, user string) {
 	writeJSON(w, a.view(user, p))
 }
 
+// editProject changes the project's description. The Leader is told
+// with an event post (it sees the new description on its board from now
+// on, and replies only when next spoken to) and each worker on the project
+// with a line on its page; its next ticket or message carries it.
+func (a *app) editProject(w http.ResponseWriter, r *http.Request, user string) {
+	var in struct{ Brief string }
+	if err := readJSON(r, &in); err != nil {
+		httpErr(w, err)
+		return
+	}
+	brief := clip(strings.TrimSpace(in.Brief), 4000)
+	changed := false
+	p, err := a.projects.update(userHash(user), r.PathValue("id"), func(p *project) error {
+		if p.Brief == brief {
+			return nil
+		}
+		changed = true
+		p.Brief = brief
+		t := "The user changed the project description. It is now:\n" + brief
+		if brief == "" {
+			t = "The user removed the project description."
+		}
+		p.Leader = append(p.Leader, post{From: "event", Text: t, At: time.Now().UTC()})
+		return nil
+	})
+	if err != nil {
+		httpErr(w, err)
+		return
+	}
+	if changed && a.workers != nil {
+		a.workers.briefChanged(userHash(user), p.ID, brief)
+	}
+	writeJSON(w, a.view(user, p))
+}
+
 func (a *app) deleteProject(w http.ResponseWriter, r *http.Request, user string) {
 	id, owner := r.PathValue("id"), userHash(user)
 	if a.workers != nil {

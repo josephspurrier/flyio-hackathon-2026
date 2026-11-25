@@ -82,6 +82,7 @@ func (a *app) routes() http.Handler {
 	mux.Handle("POST /api/projects", a.api(a.createProject))
 	mux.Handle("GET /api/projects/{id}", a.api(a.getProject))
 	mux.Handle("DELETE /api/projects/{id}", a.api(a.deleteProject))
+	mux.Handle("POST /api/projects/{id}", a.api(a.editProject))
 	mux.Handle("POST /api/projects/{id}/leader", a.api(a.leaderChat))
 	mux.Handle("POST /api/projects/{id}/leader/clear", a.api(a.clearLeader))
 	mux.Handle("POST /api/projects/{id}/decisions/{did}", a.api(a.answerDecision))

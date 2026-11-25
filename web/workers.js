@@ -411,6 +411,12 @@ function addWorkerLine(l, tools) {
     }
     case "say":
       return addMessage("user", l.text);
+    case "brief": {
+      const m = addMessage("event", "");
+      m.body.prepend(make("span", "from", "Project description changed · " + projectName(l.project)));
+      m.textEl.replaceWith(richText(l.text || "(no description)"));
+      break;
+    }
     case "replied":
       break; // renderWorker puts the read-aloud button on the reply
     case "started":

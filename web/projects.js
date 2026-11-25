@@ -14,7 +14,7 @@
 const pj = {
   list: $("projects-list"), badge: $("projects-count"), add: $("new-project"),
   page: $("project-page"), empty: $("project-empty"), nav: $("project-nav"), dots: $("project-dots"),
-  del: $("project-delete"), create: $("project-create"), name: $("project-name"), brief: $("project-brief"),
+  del: $("project-delete"), edit: $("project-edit"), create: $("project-create"), name: $("project-name"), brief: $("project-brief"),
   error: $("project-error"), board: $("project-board"),
   decisions: $("project-decisions"), composer: $("composer-wrap"),
 };
@@ -176,7 +176,7 @@ function showView() {
   pj.composer.hidden = view === "new";
   wk.anchor.hidden = wk.state.hidden = view !== "worker";
   if (view !== "worker") toggleWorkerMenu(false);
-  pj.nav.hidden = pj.dots.hidden = pj.del.hidden = !inProject;
+  pj.nav.hidden = pj.dots.hidden = pj.del.hidden = pj.edit.hidden = !inProject;
   pj.create.hidden = view !== "new";
   pj.board.hidden = view !== "board";
   pj.decisions.hidden = view !== "decisions";
@@ -588,6 +588,31 @@ pj.del.addEventListener("click", async () => {
   try { await pjCall("/api/projects/" + project.id, { method: "DELETE" }); } catch (err) { pjError(err.message); return; }
   await loadProjects();
   newConversation();
+});
+
+// The description, edited in a sheet. Saving tells the Leader (an Update
+// in its chat) and the project's workers (a line on their pages).
+const brief = { sheet: $("brief-sheet"), form: $("brief-form"), text: $("brief-text"), error: $("brief-error") };
+pj.edit.addEventListener("click", () => {
+  if (!project) return;
+  brief.text.value = project.brief || "";
+  brief.error.hidden = true;
+  brief.sheet.showModal();
+  brief.text.focus();
+});
+for (const b of [$("brief-close"), $("brief-cancel")]) b.addEventListener("click", () => brief.sheet.close());
+brief.form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = project?.id;
+  if (!id) return;
+  try {
+    const p = await post("/api/projects/" + encodeURIComponent(id), { brief: brief.text.value });
+    if (projectId === id) { project = p; render(); }
+    brief.sheet.close();
+  } catch (err) {
+    brief.error.textContent = "Couldn't save: " + err.message;
+    brief.error.hidden = false;
+  }
 });
 
 async function refresh() {

@@ -435,3 +435,6 @@ a.wdot { display: inline-block; }
 .slash-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 .slash-help { color: var(--muted); font-size: 13px; }
 .slash-row { margin-top: 4px; }
+.brief-form textarea { display: block; width: calc(100% - 40px); margin: 0 20px 12px; font: inherit; font-size: 14px; color: inherit;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); resize: vertical; }
+.brief-form footer { gap: 8px; }
