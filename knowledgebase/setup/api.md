@@ -8,7 +8,7 @@ without one. The page is the only client.
 | `GET /login`, `POST /login`, `POST /logout` | Sign in and out (form post: `name`, `password`). |
 | `GET /healthz` | `ok`, no login. |
 | `GET /api/me` | The user's name, fake mode, the default voice and speed, and the voice list. |
-| `POST /api/turn` | One turn. Body: a WAV (`audio/wav`) or typed text (`text/plain`). `?c=<id>` continues a conversation; `?speak=0` skips speech. Header `X-Timezone` sets the search location. Returns NDJSON events, below. |
+| `POST /api/turn` | One turn. Body: a WAV (`audio/wav`) or typed text (`text/plain`). `?c=<id>` continues a conversation; `?speak=0` skips speech. `?transcribe=1` (audio only) answers `{"text"}` with what was said and does nothing else, without counting against `TURN_LIMIT`: a project's spoken messages to its Leader go this way. Header `X-Timezone` sets the search location. Returns NDJSON events, below. |
 | `POST /api/speak` | Speech for a reply's text (the read-aloud button, voice previews). `?voice=` and `?speed=` pick the voice; `/api/turn` takes them too. |
 | `GET /api/conversations` | The user's conversations, newest first, without messages. |
 | `GET /api/conversations/{id}`, `DELETE ...` | One conversation, or delete it. |

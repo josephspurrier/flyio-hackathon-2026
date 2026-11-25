@@ -83,6 +83,16 @@ SDK models projects, tickets or decisions, so that is our own state.
   up where it stopped.
 - The worker binary is uploaded to each new worker through `exec` with the
   file on stdin, not `fs/write` (see Evidence).
+- **The page:** projects sit in the sidebar above conversations and open
+  in the main view at `#/p/<id>/chat|board|decisions`. Chat is the
+  Leader's conversation in the same log and composer as a normal chat
+  (its tool actions as chips, a worker's news as an "Update" card); Board
+  (with the workers as a strip of pills) and Decisions are full pages, and
+  the topbar has the project's name, a dot per worker and the switch.
+  Speech goes to `/api/turn?transcribe=1` for the text alone, then to the
+  Leader, and the reply is read aloud unless the agent is muted. This
+  replaced a dialog with tabs, which was too cramped for a board of six
+  columns.
 - `FAKE=1` runs all of it locally: workers are goroutines over folders
   (`localSprites`), the repository is a local bare one, and a scripted
   Leader and worker model stand in for Claude.

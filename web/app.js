@@ -341,12 +341,14 @@ async function loadList() {
     if (res.ok) conversations = await res.json();
   } catch (_) {}
   renderList();
+  if (projectId || view) return; // a project's name is the title
   const cur = conversations.find((c) => c.id === convId);
   el.title.textContent = cur ? cur.title : "New conversation";
   document.title = (cur ? cur.title + " · " : "") + "Sprite Agent";
 }
 
 async function openConversation(id) {
+  leaveProject();
   closeDrawer();
   if (id === convId && el.log.childElementCount) return;
   stopReply();
@@ -369,6 +371,7 @@ async function openConversation(id) {
 }
 
 function newConversation() {
+  leaveProject();
   closeDrawer();
   stopReply();
   convId = "";
@@ -544,6 +547,7 @@ function submitText() {
   if (!text) return;
   el.input.value = "";
   autosize();
+  if (projectId) { updateSend(); projectSay(text); return; }
   sendTurn(text, "text/plain; charset=utf-8", text);
 }
 
@@ -606,6 +610,8 @@ async function startVoice() {
         // Without "talk over it", speech during a reply is most likely the
         // reply itself coming back through the mic (the echo loop).
         if ((speaking() || inflight) && !el.interrupt.checked) return;
+        // In a project, speech goes to its Leader (projects.js).
+        if (projectId) { projectVoice(vad.utils.encodeWAV(samples, 1, 16000, 1, 16)); return; }
         sendTurn(vad.utils.encodeWAV(samples, 1, 16000, 1, 16), "audio/wav");
       },
       onVADMisfire: () => idleStatus(),
@@ -665,7 +671,7 @@ function renderVoice() {
 }
 
 function renderPlaceholder() {
-  el.input.placeholder = convId ? "Write a message..." : "How can I help?";
+  el.input.placeholder = projectId ? "Tell the Leader what to build" : convId ? "Write a message..." : "How can I help?";
 }
 
 el.voice.addEventListener("click", () => (voiceOn ? stopVoice() : startVoice()));
@@ -846,7 +852,10 @@ $("memory-clear").addEventListener("click", async () => {
   const m = location.hash.match(/^#\/c\/([0-9a-f]{16})$/);
   await loadList();
   loadMemory();
-  if (m && conversations.some((c) => c.id === m[1])) openConversation(m[1]);
+  // A project (#/p/<id>/<view>) is opened by projects.js.
+  if (location.hash === "#/p/new") newProject();
+  else if (openProjectFromHash()) {}
+  else if (m && conversations.some((c) => c.id === m[1])) openConversation(m[1]);
   else showEmpty(true);
   if (matchMedia("(min-width: 821px)").matches) el.input.focus();
 })();

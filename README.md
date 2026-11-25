@@ -33,8 +33,10 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
 - **Controls.** Mute your mic or the agent, stop a reply (or press Esc), have
   any reply read aloud, interrupt by speaking ("Let me talk over it", for
   headphones), and pick any of Deepgram's 41 English voices and a speed.
-- **Projects that build software.** Open Projects, describe what you want,
-  and the Leader (Claude) splits it into tickets. Add up to two workers,
+- **Projects that build software.** Start a project from the sidebar,
+  tell its Leader (Claude) what you want, typed or spoken, and it splits
+  the work into tickets and answers out loud. The Board and Decisions are
+  full pages beside the Leader's chat. Add up to two workers,
   each its own Sprite, set them to take one ticket or keep going, and they
   write the code and push it to a GitHub repo. A worker that needs you asks
   a decision (the badge counts them); the Leader reviews finished work and

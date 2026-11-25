@@ -330,7 +330,13 @@ const maxTyped = 8000
 //
 // Sentences are synthesized in parallel as they are written but sent in
 // order, so the first is heard while later ones are still being made.
+//
+// With ?transcribe=1 it only transcribes (see transcribeOnly).
 func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
+	if r.URL.Query().Get("transcribe") == "1" {
+		a.transcribeOnly(w, r, user)
+		return
+	}
 	start := time.Now()
 	speak := r.URL.Query().Get("speak") != "0"
 	vc := choice(r)
@@ -517,6 +523,29 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 	timings["total"] = ms(time.Now())
 	send(event{Type: "done", Timings: timings})
 	log.Printf("%s: %q -> %q %v", user, said, reply, timings)
+}
+
+// transcribeOnly is a turn with ?transcribe=1: it answers {"text": ...}
+// with what was said and calls nothing else. The project page uses it to
+// talk to the Leader, whose own route spends the daily allowance, so
+// transcribing alone does not.
+func (a *app) transcribeOnly(w http.ResponseWriter, r *http.Request, user string) {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "audio/") {
+		http.Error(w, "send audio", http.StatusUnsupportedMediaType)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxClip))
+	if err != nil {
+		http.Error(w, "message too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	said, err := a.stt.Transcribe(r.Context(), body)
+	if err != nil {
+		log.Printf("%s: transcribe: %v", user, err)
+		http.Error(w, "I couldn't transcribe that.", http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]string{"text": strings.TrimSpace(said)})
 }
 
 type synthResult struct {

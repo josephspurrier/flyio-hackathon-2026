@@ -48,8 +48,13 @@
   </div>
   <button id="new-chat" class="new-chat"><svg><use href="#i-plus"/></svg>New conversation</button>
   <button id="open-memory" class="side-link"><svg><use href="#i-memory"/></svg>Memory<span id="memory-count" class="count"></span></button>
-  <button id="open-projects" class="side-link"><svg><use href="#i-board"/></svg>Projects<span id="projects-count" class="count"></span></button>
-  <nav id="conversations" class="conversations"></nav>
+  <div class="side-scroll">
+    <div class="side-head"><span>Projects</span><span id="projects-count" class="count alert"></span>
+      <button id="new-project" class="icon-btn" title="New project" aria-label="New project"><svg><use href="#i-plus"/></svg></button></div>
+    <nav id="projects-list" class="projects-list" aria-label="Projects"></nav>
+    <div class="side-head"><span>Conversations</span></div>
+    <nav id="conversations" class="conversations"></nav>
+  </div>
   <div class="account">
     <span class="avatar" id="avatar" aria-hidden="true"></span>
     <span class="who" id="who"></span>
@@ -64,6 +69,13 @@
   <header class="topbar">
     <button id="menu" class="icon-btn menu-btn" aria-label="Conversations" aria-controls="sidebar" aria-expanded="false"><svg><use href="#i-menu"/></svg></button>
     <h1 id="title" class="title">New conversation</h1>
+    <span id="project-dots" class="wdots" hidden></span>
+    <nav id="project-nav" class="seg" aria-label="Project views" hidden>
+      <a href="#" data-view="chat">Chat</a>
+      <a href="#" data-view="board">Board</a>
+      <a href="#" data-view="decisions">Decisions<span class="count alert"></span></a>
+    </nav>
+    <button type="button" class="icon-btn" id="project-delete" title="Delete this project" aria-label="Delete this project" hidden><svg><use href="#i-trash"/></svg></button>
     <div id="status" class="status" hidden><span class="dot"></span><span id="status-text"></span></div>
   </header>
 
@@ -79,10 +91,29 @@
         <button class="suggestion">What's in the news today?</button>
       </div>
     </div>
+    <div id="project-empty" class="empty" hidden>
+      <span class="logo big" aria-hidden="true"><svg><use href="#i-board"/></svg></span>
+      <h2>Talk to the Leader</h2>
+      <p>Say or type what you want built. The Leader writes the tickets, hands them to workers, asks you when it needs a decision, and reviews the finished work.</p>
+    </div>
     <div id="log" class="log" aria-live="polite"></div>
   </main>
 
-  <footer class="composer-wrap">
+  <main id="project-page" class="scroll page" hidden>
+    <p id="project-error" class="page-error" hidden></p>
+    <form id="project-create" class="project-create" hidden>
+      <h2>New project</h2>
+      <p class="hint">A project is a folder in the shared repository. Its Leader plans the work as tickets; workers, each on its own Sprite, write the code and push it.</p>
+      <input id="project-name" maxlength="60" placeholder="Name, such as Tic tac toe" aria-label="Project name" required autocomplete="off">
+      <textarea id="project-brief" rows="3" maxlength="2000" placeholder="What it is (optional; you can tell the Leader instead)" aria-label="Brief"></textarea>
+      <button type="submit" class="btn primary">Create</button>
+    </form>
+    <div id="project-workers" class="wstrip" hidden></div>
+    <div id="project-board" class="board" hidden></div>
+    <div id="project-decisions" class="decisions" hidden></div>
+  </main>
+
+  <footer id="composer-wrap" class="composer-wrap">
     <form id="composer" class="composer">
       <textarea id="input" rows="1" placeholder="How can I help?" aria-label="Message" autocomplete="off"></textarea>
       <div class="composer-bar">
@@ -143,38 +174,6 @@
   <footer><button type="button" id="memory-clear" class="btn danger">Forget everything</button></footer>
 </dialog>
 
-<dialog id="projects" class="sheet wide" aria-labelledby="projects-title">
-  <header>
-    <h2 id="projects-title">Projects</h2>
-    <select id="project-pick" aria-label="Project"></select>
-    <button type="button" class="icon-btn" id="project-delete" title="Delete this project" aria-label="Delete this project" hidden><svg><use href="#i-trash"/></svg></button>
-    <button type="button" class="icon-btn" id="projects-close" aria-label="Close"><svg><use href="#i-close"/></svg></button>
-  </header>
-  <p id="project-error" class="memory-error" hidden></p>
-  <form id="project-create" class="project-create" hidden>
-    <p class="hint">A project is a folder in the shared repository. Its Leader plans the work as tickets; workers, each on its own Sprite, write the code and push it.</p>
-    <input id="project-name" maxlength="60" placeholder="Name, such as Tic tac toe" aria-label="Project name" required autocomplete="off">
-    <textarea id="project-brief" rows="3" maxlength="2000" placeholder="What it is (optional; you can tell the Leader instead)" aria-label="Brief"></textarea>
-    <button type="submit" class="btn primary">Create</button>
-  </form>
-  <div id="project-body" class="project-body" hidden>
-    <div id="project-workers" class="workers"></div>
-    <nav id="project-tabs" class="tabs" role="tablist">
-      <button type="button" role="tab" data-tab="board">Board</button>
-      <button type="button" role="tab" data-tab="leader">Leader</button>
-      <button type="button" role="tab" data-tab="decisions">Decisions<span class="count alert"></span></button>
-    </nav>
-    <div id="project-board" class="board"></div>
-    <div id="project-decisions" class="decisions" hidden></div>
-    <div id="project-leader" class="leader" hidden>
-      <div id="leader-log" class="leader-log"></div>
-      <form id="leader-form" class="leader-form">
-        <textarea id="leader-input" rows="1" maxlength="4000" placeholder="Tell the Leader what to build" aria-label="Message to the Leader"></textarea>
-        <button type="submit" class="send" aria-label="Send"><svg><use href="#i-send"/></svg></button>
-      </form>
-    </div>
-  </div>
-</dialog>
 
 <template id="tpl-thinking"><span class="typing" aria-label="Thinking"><i></i><i></i><i></i></span></template>
 <script src="/app.js" defer></script>

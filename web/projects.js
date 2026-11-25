@@ -1,27 +1,34 @@
 // Projects (ADR 0010): a board of tickets per project, a Leader to talk the
 // work through with, decisions that wait on the user, and up to two workers
-// (each its own Sprite) that take ready tickets and push code. The page
-// polls the open project every 3 s while the panel is open; everything it
-// shows comes from GET /api/projects/{id}.
+// (each its own Sprite) that take ready tickets and push code.
+//
+// A project opens in the main view, like a conversation, at
+// #/p/<id>/<chat|board|decisions>. Chat is the Leader's conversation in the
+// same log and composer as a normal chat (typed or spoken: speech goes to
+// /api/turn?transcribe=1 and the text to the Leader, whose reply is read
+// aloud unless the agent is muted). Board and Decisions are full pages. The
+// open project is polled every 3 s; everything shown comes from
+// GET /api/projects/{id}.
 "use strict";
 
 const pj = {
-  dlg: $("projects"), open: $("open-projects"), badge: $("projects-count"),
-  pick: $("project-pick"), body: $("project-body"), create: $("project-create"),
-  name: $("project-name"), brief: $("project-brief"), error: $("project-error"),
-  workers: $("project-workers"), tabs: $("project-tabs"), board: $("project-board"),
-  decisions: $("project-decisions"), leader: $("project-leader"), leaderLog: $("leader-log"),
-  leaderForm: $("leader-form"), leaderInput: $("leader-input"), del: $("project-delete"),
+  list: $("projects-list"), badge: $("projects-count"), add: $("new-project"),
+  page: $("project-page"), empty: $("project-empty"), nav: $("project-nav"), dots: $("project-dots"),
+  del: $("project-delete"), create: $("project-create"), name: $("project-name"), brief: $("project-brief"),
+  error: $("project-error"), workers: $("project-workers"), board: $("project-board"),
+  decisions: $("project-decisions"), composer: $("composer-wrap"),
 };
 const COLUMNS = [["backlog", "Backlog"], ["ready", "Ready"], ["in_progress", "In progress"],
   ["blocked", "Blocked"], ["review", "Review"], ["done", "Done"]];
-let projectId = localStorage.getItem("project") || "";
+const VIEWS = ["chat", "board", "decisions"];
+let projectId = "";      // the open project; "" when a conversation is open
+let view = "";           // chat, board, decisions, or new (the create form)
 let projectList = [];
 let project = null;
 let pollTimer = 0;
 let openTicket = "";
 let leaderBusy = false;
-let tab = "board";
+let shownPosts = -1;     // Leader posts in the log, so a poll redraws only on change
 
 function pjError(text) {
   pj.error.hidden = !text;
@@ -38,47 +45,168 @@ function post(path, body) {
   return pjCall(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
+// ---- sidebar ----
+
 async function loadProjects() {
   try { projectList = await pjCall("/api/projects"); } catch (_) { return; }
   const waiting = projectList.reduce((n, p) => n + (p.waiting || 0), 0);
   pj.badge.textContent = waiting ? String(waiting) : "";
-  pj.badge.classList.toggle("alert", waiting > 0);
   pj.badge.title = waiting ? `${waiting} decision${waiting > 1 ? "s" : ""} waiting on you` : "";
-  pj.pick.replaceChildren();
-  for (const p of projectList) {
-    const o = make("option", "", p.name + (p.waiting ? ` (${p.waiting} waiting)` : ""));
-    o.value = p.id;
-    pj.pick.append(o);
-  }
-  const n = make("option", "", "New project…");
-  n.value = "";
-  pj.pick.append(n);
-  if (!projectList.some((p) => p.id === projectId)) projectId = projectList[0]?.id || "";
-  pj.pick.value = projectId;
+  renderProjectList();
 }
 
-async function loadProject() {
-  if (!projectId) { project = null; render(); return; }
-  try { project = await pjCall("/api/projects/" + projectId); pjError(""); }
-  catch (e) { pjError(e.message); project = null; }
-  render();
+function renderProjectList() {
+  pj.list.replaceChildren();
+  if (!projectList.length) {
+    pj.list.append(make("div", "conv-empty", "No projects yet."));
+    return;
+  }
+  for (const p of projectList) {
+    const row = make("div", "conv project-item" + (p.id === projectId ? " active" : ""));
+    const a = make("a", "", p.name);
+    a.href = `#/p/${p.id}/chat`;
+    a.title = p.name;
+    a.addEventListener("click", (e) => { e.preventDefault(); openProject(p.id, "chat"); });
+    row.append(a);
+    if (p.waiting) {
+      const n = make("span", "count alert", String(p.waiting));
+      n.title = `${p.waiting} waiting on you`;
+      n.addEventListener("click", () => openProject(p.id, "decisions"));
+      row.append(n);
+    }
+    pj.list.append(row);
+  }
 }
+
+// ---- entering and leaving ----
+
+function openProjectFromHash() {
+  const m = location.hash.match(/^#\/p\/([0-9a-f]+)(?:\/(\w+))?$/);
+  if (m) openProject(m[1], VIEWS.includes(m[2]) ? m[2] : "chat");
+  return !!m;
+}
+
+async function openProject(id, v) {
+  closeDrawer();
+  const same = id === projectId;
+  if (!same) {
+    stopReply();
+    convId = "";
+    renderList();
+    project = null;
+    openTicket = "";
+    shownPosts = -1;
+    el.log.textContent = "";
+  }
+  projectId = id;
+  view = v;
+  history.replaceState(null, "", `#/p/${id}/${v}`);
+  pjError("");
+  renderProjectList();
+  renderPlaceholder();
+  showView();
+  if (!same || !project) {
+    try { project = await pjCall("/api/projects/" + id); }
+    catch (e) { if (projectId === id) pjError("Couldn't open that project: " + e.message); return; }
+    if (projectId !== id) return;
+  }
+  render();
+  poll();
+  if (v === "chat" && matchMedia("(min-width: 821px)").matches) el.input.focus();
+}
+
+function newProject() {
+  leaveProject();
+  closeDrawer();
+  stopReply();
+  convId = "";
+  renderList();
+  el.log.textContent = "";
+  view = "new";
+  history.replaceState(null, "", "#/p/new");
+  pjError("");
+  showView();
+  el.title.textContent = "New project";
+  document.title = "New project · Sprite Agent";
+  pj.name.focus();
+}
+
+// leaveProject puts the main view back to conversations; app.js calls it
+// before opening one.
+function leaveProject() {
+  if (!projectId && !view) return;
+  clearTimeout(pollTimer);
+  projectId = "";
+  view = "";
+  project = null;
+  shownPosts = -1;
+  el.log.textContent = "";
+  showView();
+  renderProjectList();
+  renderPlaceholder();
+}
+
+// showView shows the parts of the main view the current mode needs: the
+// chat log and composer for Chat (and for conversations), the page for
+// Board, Decisions and New project. The composer stays under Board and
+// Decisions too, so the Leader can be talked to while watching the board.
+function showView() {
+  const inProject = !!projectId;
+  const page = view === "board" || view === "decisions" || view === "new";
+  el.scroll.hidden = page;
+  pj.page.hidden = !page;
+  pj.composer.hidden = view === "new";
+  pj.nav.hidden = pj.dots.hidden = pj.del.hidden = !inProject;
+  pj.create.hidden = view !== "new";
+  pj.workers.hidden = pj.board.hidden = view !== "board";
+  pj.decisions.hidden = view !== "decisions";
+  if (inProject || view === "new") showEmpty(false);
+  pj.empty.hidden = !(inProject && view === "chat" && project && !project.leader?.length && !leaderBusy);
+  for (const a of pj.nav.querySelectorAll("a")) {
+    a.href = `#/p/${projectId}/${a.dataset.view}`;
+    if (a.dataset.view === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  }
+}
+
+// ---- rendering the open project ----
 
 function render() {
-  pj.create.hidden = !!project;
-  pj.body.hidden = !project;
-  pj.del.hidden = !project;
-  if (!project) { pj.name.focus(); return; }
-  renderWorkers();
-  renderBoard();
-  renderDecisions();
-  renderLeader();
+  if (!project) return;
+  el.title.textContent = project.name;
+  document.title = project.name + " · Sprite Agent";
   const waiting = project.decisions.filter((d) => d.status === "open").length;
-  pj.tabs.querySelector('[data-tab="decisions"] .count').textContent = waiting ? String(waiting) : "";
-  for (const b of pj.tabs.querySelectorAll("button")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
-  pj.board.hidden = tab !== "board";
-  pj.decisions.hidden = tab !== "decisions";
-  pj.leader.hidden = tab !== "leader";
+  pj.nav.querySelector('[data-view="decisions"] .count').textContent = waiting ? String(waiting) : "";
+  renderDots();
+  if (view === "chat") renderChat();
+  if (view === "board") { renderWorkers(); renderBoard(); }
+  if (view === "decisions") renderDecisions();
+  showView();
+}
+
+// workerState is a worker's state in words, as seen from this project.
+function workerState(w) {
+  if (w.state !== "ready") return w.state;
+  if (w.mode === "off") return "off";
+  if (w.project !== project.id) return "on another project";
+  return w.ticket ? "working on " + w.ticket : "waiting for a ready ticket";
+}
+
+function workerClass(w) {
+  if (w.state === "error") return "error";
+  if (w.state !== "ready") return "setting";
+  if (w.ticket && w.project === project.id) return "busy";
+  return w.mode === "off" || w.project !== project.id ? "off" : "idle";
+}
+
+// renderDots is the header's one dot per worker, coloured by what it is doing.
+function renderDots() {
+  pj.dots.replaceChildren();
+  if (!project.workers_on) return;
+  for (const w of [...project.workers].sort((a, b) => a.slot - b.slot)) {
+    const d = make("span", "wdot " + workerClass(w));
+    d.title = `Worker ${w.slot}: ${workerState(w)}`;
+    pj.dots.append(d);
+  }
 }
 
 function renderWorkers() {
@@ -90,32 +218,22 @@ function renderWorkers() {
   const bySlot = Object.fromEntries(project.workers.map((w) => [w.slot, w]));
   for (const slot of [1, 2]) {
     const w = bySlot[slot];
-    const card = make("div", "worker");
-    const head = make("div", "worker-head");
-    head.append(make("strong", "", "Worker " + slot));
-    card.append(head);
+    const pill = make("div", "wpill");
     if (!w) {
-      const add = make("button", "btn", "Add");
+      const add = make("button", "btn", `Add worker ${slot}`);
       add.title = "Start a Sprite for this worker (takes about a minute)";
       add.addEventListener("click", async () => {
         add.disabled = true;
         try { await post("/api/workers", {}); } catch (e) { pjError(e.message); }
-        loadProject();
+        refresh();
       });
-      card.append(make("span", "worker-state", "not added"), add);
-      pj.workers.append(card);
+      pill.append(add);
+      pj.workers.append(pill);
       continue;
     }
-    let state = w.state;
-    if (w.state === "ready") {
-      if (w.mode === "off") state = "off";
-      else if (w.project !== project.id) state = w.mode + ", on another project";
-      else state = w.ticket ? `${w.mode}: working on ${w.ticket}` : `${w.mode}: waiting for a ready ticket`;
-    }
-    const st = make("span", "worker-state " + (w.ticket && w.project === project.id ? "busy" : w.state), state);
+    const st = make("span", "wstate", workerState(w));
     if (w.error) st.title = w.error;
-    head.append(st);
-    const row = make("div", "worker-row");
+    pill.append(make("span", "wdot " + workerClass(w)), make("strong", "", "Worker " + slot), st);
     const sel = make("select");
     sel.setAttribute("aria-label", `Worker ${slot} mode`);
     for (const [v, t] of [["off", "Off"], ["single", "One ticket, then off"], ["continuous", "Keep taking tickets"]]) {
@@ -128,7 +246,7 @@ function renderWorkers() {
     sel.addEventListener("change", async () => {
       try { await post("/api/workers/" + encodeURIComponent(w.name), { mode: sel.value, project: project.id }); }
       catch (e) { pjError(e.message); }
-      loadProject();
+      refresh();
     });
     const rm = make("button", "icon-btn");
     rm.title = "Remove this worker (deletes its Sprite)";
@@ -138,11 +256,10 @@ function renderWorkers() {
       if (!confirm(`Remove worker ${slot}? Its Sprite is deleted; a ticket it is on goes back to ready.`)) return;
       try { await pjCall("/api/workers/" + encodeURIComponent(w.name), { method: "DELETE" }); }
       catch (e) { pjError(e.message); }
-      loadProject();
+      refresh();
     });
-    row.append(sel, rm);
-    card.append(row);
-    pj.workers.append(card);
+    pill.append(sel, rm);
+    pj.workers.append(pill);
   }
 }
 
@@ -245,8 +362,8 @@ function renderDecisions() {
       make("span", "dstate", { open: "waiting on you", review: "with the Leader", resolved: "resolved" }[d.status]));
     card.append(h);
     for (const x of d.thread) {
-      const p = make("p", "dpost " + x.from);
-      p.append(make("span", "from", x.from), document.createTextNode(" " + x.text));
+      const p = make("div", "dpost " + x.from);
+      p.append(make("span", "from", x.from), richText(x.text));
       card.append(p);
     }
     if (d.status === "open") {
@@ -265,6 +382,9 @@ function renderDecisions() {
         try { project = await post(`/api/projects/${project.id}/decisions/${d.id}`, { text: ta.value }); ta.value = ""; render(); loadProjects(); }
         catch (err) { pjError(err.message); b.disabled = false; }
       });
+      ta.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit(); }
+      });
       card.append(f);
       if (focused === d.id) setTimeout(() => ta.focus(), 0);
     }
@@ -276,7 +396,7 @@ function renderDecisions() {
 // as nodes (never innerHTML: the text comes from the model). A GitHub
 // commit link reads as "commit abc1234" instead of a 40-character hash.
 function richText(text) {
-  const p = make("p");
+  const p = make("div", "text");
   for (const part of String(text).split(/(`[^`\n]+`|https?:\/\/[^\s<>"')]+)/)) {
     if (!part) continue;
     if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) {
@@ -295,114 +415,156 @@ function richText(text) {
   return p;
 }
 
-function renderLeader() {
-  const atBottom = pj.leaderLog.scrollHeight - pj.leaderLog.scrollTop - pj.leaderLog.clientHeight < 40;
-  pj.leaderLog.replaceChildren();
-  if (!project.leader?.length) {
-    pj.leaderLog.append(make("p", "hint", "Tell the Leader what you want built. It writes the tickets, hands them to workers, asks you when it needs a decision, and reviews the finished work."));
+// ---- the Leader's chat, in the main log ----
+
+// addPost shows one saved post: the user's as a user message, the Leader's
+// as a reply (with what its tools did as chips, and read aloud), and a
+// worker's news as an update card.
+function addPost(x) {
+  if (x.from === "user") return addMessage("user", x.text);
+  const m = addMessage(x.from === "leader" ? "bot" : "event", "");
+  if (x.from === "event") m.body.append(make("span", "from", "Update"));
+  m.textEl.replaceWith(richText(x.text));
+  if (x.actions?.length) {
+    const row = make("div", "lacts");
+    for (const a of x.actions) row.append(make("span", "chip", a));
+    m.body.append(row);
   }
-  for (const x of project.leader || []) {
-    const m = make("div", "lmsg " + x.from);
-    if (x.from === "event") m.append(make("span", "from", "Update"));
-    if (x.from === "leader") m.append(make("span", "from", "Leader"));
-    m.append(richText(x.text));
-    if (x.actions?.length) {
-      const row = make("div", "lacts");
-      for (const a of x.actions) row.append(make("span", "chip", a));
-      m.append(row);
-    }
-    pj.leaderLog.append(m);
-  }
-  if (leaderBusy) pj.leaderLog.append(document.getElementById("tpl-thinking").content.cloneNode(true));
-  if (atBottom || leaderBusy) pj.leaderLog.scrollTop = pj.leaderLog.scrollHeight;
+  if (x.from === "leader") addActions(m);
+  return m;
 }
 
-pj.leaderForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const text = pj.leaderInput.value.trim();
-  if (!text || leaderBusy) return;
+function renderChat(force) {
+  const posts = project.leader || [];
+  if (!force && posts.length === shownPosts) return;
+  const stick = shownPosts < 0 || nearBottom();
+  el.log.textContent = "";
+  for (const x of posts) addPost(x);
+  shownPosts = posts.length;
+  if (stick) scrollDown(true);
+}
+
+// projectSay is a typed message to the Leader (from the composer).
+function projectSay(text) {
+  if (view !== "chat") openProject(projectId, "chat");
+  leaderSend(text, addMessage("user", text));
+}
+
+// projectVoice is a spoken one: transcribed alone, then sent as text.
+async function projectVoice(wav) {
+  if (leaderBusy) return;
+  const id = projectId;
+  ensureAudio();
+  silence();
+  const user = addMessage("user", "…");
+  addMeta(user, "mic", "Spoken");
+  scrollDown(true);
+  setStatus("thinking", "Transcribing");
+  let text = "";
+  try {
+    const res = await api("/api/turn?transcribe=1", { method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav });
+    if (!res.ok) throw new Error((await res.text()).trim() || "server " + res.status);
+    text = (await res.json()).text || "";
+  } catch (e) {
+    user.msg.remove();
+    leaderError("Couldn't transcribe that: " + e.message);
+    idleStatus();
+    return;
+  }
+  if (!text || projectId !== id) { user.msg.remove(); idleStatus(); return; }
+  user.textEl.textContent = text;
+  leaderSend(text, user);
+}
+
+function leaderError(text) {
+  if (view === "chat") addError(text); else pjError(text);
+}
+
+// leaderSend posts a message to the Leader and waits for its answer (5 to
+// 15 s when it uses tools), then shows the saved conversation and reads
+// the reply aloud unless the agent is muted.
+async function leaderSend(text, user) {
+  if (leaderBusy || !projectId) return;
+  const id = projectId;
   leaderBusy = true;
-  pj.leaderInput.value = "";
-  growLeaderInput();
-  project.leader = [...(project.leader || []), { from: "user", text }];
-  renderLeader();
-  try { project = await post(`/api/projects/${project.id}/leader`, { text }); }
-  catch (err) { pjError(err.message); }
+  pj.empty.hidden = true;
+  const bot = addMessage("bot", "");
+  bot.body.insertBefore($("tpl-thinking").content.firstElementChild.cloneNode(true), bot.textEl);
+  scrollDown(true);
+  setStatus("thinking", "Leader is working");
+  let reply = null;
+  try {
+    const p = await post(`/api/projects/${id}/leader`, { text });
+    if (projectId === id) {
+      project = p;
+      reply = [...(p.leader || [])].reverse().find((x) => x.from === "leader");
+    }
+  } catch (e) {
+    bot.msg.remove();
+    if (projectId === id) leaderError(/limit/.test(e.message) ? "Daily limit reached. Come back tomorrow." : "The Leader couldn't answer: " + e.message);
+  }
   leaderBusy = false;
+  if (projectId !== id) return;
+  shownPosts = -1;
   render();
   loadProjects();
-});
-// The input grows with what is typed, up to the CSS max-height.
-function growLeaderInput() {
-  pj.leaderInput.style.height = "auto";
-  pj.leaderInput.style.height = pj.leaderInput.scrollHeight + "px";
+  if (reply && !agentMuted) readAloud(reply.text);
+  else idleStatus();
 }
-pj.leaderInput.addEventListener("input", growLeaderInput);
 
-pj.leaderInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); pj.leaderForm.requestSubmit(); }
+// ---- actions ----
+
+pj.nav.addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-view]");
+  if (!a) return;
+  e.preventDefault();
+  openProject(projectId, a.dataset.view);
 });
 
-pj.tabs.addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-tab]");
-  if (!b) return;
-  tab = b.dataset.tab;
-  render();
-  if (tab === "leader") pj.leaderInput.focus();
-});
-
-pj.pick.addEventListener("change", () => {
-  projectId = pj.pick.value;
-  localStorage.setItem("project", projectId);
-  openTicket = "";
-  loadProject();
-});
+pj.add.addEventListener("click", newProject);
 
 pj.create.addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
     const p = await post("/api/projects", { name: pj.name.value, brief: pj.brief.value });
-    projectId = p.id;
-    localStorage.setItem("project", projectId);
     pj.name.value = pj.brief.value = "";
-    tab = "leader";
     await loadProjects();
-    project = p;
-    render();
-    pj.leaderInput.focus();
+    openProject(p.id, "chat");
   } catch (err) { pjError(err.message); }
 });
 
 pj.del.addEventListener("click", async () => {
   if (!project || !confirm(`Delete ${project.name}? Its tickets, decisions and Leader chat go; code already pushed stays in the repository.`)) return;
   try { await pjCall("/api/projects/" + project.id, { method: "DELETE" }); } catch (err) { pjError(err.message); return; }
-  projectId = "";
   await loadProjects();
-  loadProject();
+  newConversation();
 });
+
+async function refresh() {
+  if (!projectId || leaderBusy) return;
+  const id = projectId;
+  try {
+    const p = await pjCall("/api/projects/" + id);
+    if (projectId !== id || leaderBusy) return;
+    project = p;
+    pjError("");
+  } catch (e) { if (projectId === id) pjError(e.message); return; }
+  render();
+}
 
 function poll() {
   clearTimeout(pollTimer);
-  if (!pj.dlg.open) return;
+  if (!projectId) return;
   pollTimer = setTimeout(async () => {
-    if (!leaderBusy && projectId) await loadProject();
-    loadProjects();
+    if (document.visibilityState === "visible") {
+      await refresh();
+      loadProjects();
+    }
     poll();
   }, 3000);
 }
 
-pj.open.addEventListener("click", async () => {
-  closeDrawer();
-  pjError("");
-  await loadProjects();
-  await loadProject();
-  pj.dlg.showModal();
-  poll();
-});
-$("projects-close").addEventListener("click", () => pj.dlg.close());
-pj.dlg.addEventListener("close", () => clearTimeout(pollTimer));
-
 // The sidebar badge counts decisions waiting on the user, checked each
-// minute with the panel closed.
+// minute while no project is open (an open one is polled anyway).
 loadProjects();
-setInterval(() => { if (!pj.dlg.open && document.visibilityState === "visible") loadProjects(); }, 60000);
+setInterval(() => { if (!projectId && document.visibilityState === "visible") loadProjects(); }, 60000);
