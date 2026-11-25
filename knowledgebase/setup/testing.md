@@ -26,7 +26,7 @@ link, and a project's Chat, Board, Decisions and New project at desktop
 and phone widths, adds a worker that finishes a ticket and opens its
 page (nested under its project in the sidebar, the composer addressed to
 it), sends it a message and waits for its answer and the read-aloud
-button, opens its gear, checks the Leader is told of a new worker and starts it on "start worker 1", answers a decision by its option button (after "Chat with the Leader about this" opens the chat), renders a Markdown sample (and checks raw HTML stays text), edits the
+button, opens its gear, checks the Leader is told of a new worker and starts it on "start worker 1", answers a decision by its option button (after "Chat with the Leader about this" opens the chat), renders a Markdown sample (and checks raw HTML stays text), checks the board (a worker pill on each assigned card, the filter, a ticket in the right-hand panel, unassign and assign there, a stranger's worker refused, Escape, the panel full screen on a phone; `SHOTS` saves `board-panel-1400.png` and `-390.png`), edits the
 project's description (the Leader's Update and the worker's
 line), runs `/help` (the `/` menu, its highlight, Enter filling then running)
 and `/clear` there and on the Leader (the

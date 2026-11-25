@@ -35,8 +35,10 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   headphones), and pick any of Deepgram's 41 English voices and a speed.
 - **Projects that build software.** Start a project from the sidebar,
   tell its Leader (Claude) what you want, typed or spoken, and it splits
-  the work into tickets and answers out loud. The Board and Decisions are
-  full pages beside the Leader's chat. Add up to two workers from the
+  the work into tickets and answers out loud, assigning each to a worker.
+  The Board (filter by worker, open a ticket in a side panel to read it,
+  assign or unassign it) and Decisions are full pages beside the Leader's
+  chat. Add up to two workers from the
   sidebar, each its own Sprite, set them to take one ticket or keep going,
   and they write the code and push it to a GitHub repo. The sidebar has
   three levels: chats, projects with their workers under them, and the

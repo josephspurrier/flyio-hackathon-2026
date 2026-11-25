@@ -374,6 +374,74 @@ if (process.env.SHOTS) {
 }
 xss ? pass("Markdown never makes HTML from the text") : fail("richText made an element from raw HTML");
 
+// The board: the filter, the worker pill, and the ticket panel, where the
+// user assigns and unassigns. The fake Leader makes the ticket for worker
+// 1, which is turned off first so the ticket stays ready.
+console.log("board: assign, filter, panel");
+pageErrors = [];
+await call("/api/workers/" + wkr.name, { method: "POST", headers: json, body: JSON.stringify({ mode: "off" }) });
+await call(`/api/projects/${proj.id}/leader`, { method: "POST", headers: json, body: JSON.stringify({ text: "One more ticket" }) });
+let mine;
+await until("the new ticket", async () => (mine = (await (await call(`/api/projects/${proj.id}`)).json()).tickets.find((t) => t.title === "One more ticket")));
+const TN = mine.id;
+await evaluate(`location.hash = "#/p/${proj.id}/board"`);
+await until("the new ticket on the board", async () => await evaluate(`!!document.querySelector('#project-board .ticket[data-id="${TN}"]')`), 15000);
+const BOARD = `(() => ({
+  cards: [...document.querySelectorAll("#project-board .ticket")].map((c) => c.dataset.id),
+  pills: [...document.querySelectorAll("#project-board .ticket .wpill")].map((p) => p.textContent),
+  filters: [...document.querySelectorAll(".board-filter button")].map((b) => b.textContent),
+  panel: !document.querySelector(".tpanel").hidden, ptitle: document.querySelector(".tpanel-title")?.textContent || "",
+  assignee: document.querySelector('.tpanel select[aria-label^="Assignee"]')?.value ?? null,
+  panelW: document.querySelector(".tpanel").getBoundingClientRect().width,
+}))()`;
+let bs = await evaluate(BOARD);
+bs.cards.includes(TN) && bs.pills.length === bs.cards.length && bs.pills.every((p) => p === "Worker 1") ? pass("each assigned ticket has a worker pill") : fail("pills: " + JSON.stringify(bs));
+bs.filters.join(",") === "All tickets,Worker 1,Unassigned" ? pass("filter: all, each worker, unassigned") : fail("filters: " + JSON.stringify(bs.filters));
+await evaluate(`document.querySelector('#project-board .ticket[data-id="${TN}"]').click()`);
+await sleep(300);
+bs = await evaluate(BOARD);
+bs.panel && bs.ptitle && bs.assignee === wkr.name && bs.panelW > 380 ? pass("a ticket opens in the right-hand panel, assignee shown") : fail("panel: " + JSON.stringify(bs));
+if (process.env.SHOTS) {
+  const { result } = await cdp("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(process.env.SHOTS, "board-panel-1400.png"), Buffer.from(result.data, "base64"));
+}
+await evaluate(`(() => { const s = document.querySelector('.tpanel select[aria-label^="Assignee"]'); s.value = ""; s.dispatchEvent(new Event("change")); })()`);
+await sleep(800);
+let t2 = (await (await call(`/api/projects/${proj.id}`)).json()).tickets.find((t) => t.id === TN);
+!t2.assignee && t2.log.some((l) => l.text === "Unassigned by the user.") ? pass("unassign from the panel") : fail("unassign: " + JSON.stringify(t2));
+await evaluate(`document.querySelector('.board-filter button[data-filter="none"]').click()`);
+await sleep(300);
+bs = await evaluate(BOARD);
+bs.cards.join() === TN && bs.pills.length === 0 ? pass("Unassigned filter shows only the unassigned ticket") : fail("unassigned filter: " + JSON.stringify(bs));
+await evaluate(`document.querySelector('.board-filter button[data-filter="${wkr.name}"]').click()`);
+await sleep(300);
+bs = await evaluate(BOARD);
+bs.cards.length >= 1 && !bs.cards.includes(TN) ? pass("worker filter shows only its tickets") : fail("worker filter: " + JSON.stringify(bs));
+await evaluate(`document.querySelector('.board-filter button[data-filter="all"]').click()`);
+await sleep(300);
+await evaluate(`(() => { const s = document.querySelector('.tpanel select[aria-label^="Assignee"]'); s.value = ${JSON.stringify(wkr.name)}; s.dispatchEvent(new Event("change")); })()`);
+await sleep(800);
+t2 = (await (await call(`/api/projects/${proj.id}`)).json()).tickets.find((t) => t.id === TN);
+t2.assignee === wkr.name && t2.status === "ready" ? pass("assign from the panel; still ready") : fail("assign: " + JSON.stringify(t2));
+const bad = await call(`/api/projects/${proj.id}/tickets/${TN}`, { method: "POST", headers: json, body: JSON.stringify({ assignee: "worker-0000000000000000-1" }) });
+bad.status >= 400 ? pass("another user's worker is refused") : fail("assign to a stranger: " + bad.status);
+await evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+await sleep(300);
+bs = await evaluate(BOARD);
+!bs.panel ? pass("Escape closes the panel") : fail("Escape left the panel open");
+await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+await evaluate(`document.querySelector('#project-board .ticket[data-id="T-1"]').click()`);
+await sleep(400);
+bs = await evaluate(BOARD);
+bs.panel && Math.abs(bs.panelW - 390) < 2 ? pass("on a phone the panel fills the screen") : fail("phone panel: " + JSON.stringify(bs));
+if (process.env.SHOTS) {
+  const { result } = await cdp("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(process.env.SHOTS, "board-panel-390.png"), Buffer.from(result.data, "base64"));
+}
+await evaluate(`document.querySelector(".tpanel-close").click()`);
+await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 860, deviceScaleFactor: 1, mobile: false });
+pageErrors.length ? fail("board script errors: " + pageErrors.join("; ")) : pass("no script errors on the board");
+
 // The back button and an edited address change only the hash.
 console.log("hash changes in the same page");
 pageErrors = [];

@@ -208,6 +208,14 @@ func TestWorkersEndToEnd(t *testing.T) {
 	if _, err := d.setMode(owner, w2.Name, modeContinuous, p.ID); err != nil {
 		t.Fatal(err)
 	}
+	// T-2 is worker 1's (the fake Leader assigns to 1), and worker 1 is
+	// off: worker 2 must not take it until it is assigned to it.
+	time.Sleep(300 * time.Millisecond)
+	if p, _ = projects.get(owner, p.ID); p.ticket("T-2").Status != stReady {
+		t.Fatalf("a worker took a ticket assigned to another: %+v", p.ticket("T-2"))
+	}
+	projects.update(owner, p.ID, func(p *project) error { p.ticket("T-2").Assignee = w2.Name; return nil })
+	d.nudge()
 	p = waitFor(t, projects, owner, p.ID, "a decision", func(p *project) bool { return p.waiting() == 1 })
 	if tk := p.ticket("T-2"); tk.Status != stBlocked || tk.Decision != "D-1" {
 		t.Fatalf("%+v", tk)

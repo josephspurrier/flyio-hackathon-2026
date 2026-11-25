@@ -232,78 +232,253 @@ function renderDots() {
   }
 }
 
+// ---- the board ----
+//
+// A toolbar (filter by worker), the columns, and the open ticket in a panel
+// on the right (docked beside the columns on a wide screen, over them on a
+// narrow one), the way Linear and Jira show an issue. The parts are made
+// once and filled on each poll, so the panel keeps its scroll and a menu
+// that is open in it stays open.
+
+let boardFilter = localStorage.getItem("boardFilter") || "all"; // all, none, or a worker's name
+let shownTicket = "";   // what the panel last drew, to redraw only on change
+const bd = {};
+
+function boardParts() {
+  if (bd.root) return bd;
+  bd.root = pj.board;
+  bd.bar = make("div", "board-bar");
+  bd.filter = make("div", "seg board-filter");
+  bd.filter.setAttribute("role", "group");
+  bd.filter.setAttribute("aria-label", "Show tickets");
+  bd.count = make("span", "board-count");
+  bd.bar.append(bd.filter, bd.count);
+  bd.body = make("div", "board-body");
+  bd.cols = make("div", "board");
+  bd.panel = make("aside", "tpanel");
+  bd.panel.setAttribute("aria-label", "Ticket");
+  bd.panel.tabIndex = -1;
+  bd.panel.hidden = true;
+  bd.body.append(bd.cols, bd.panel);
+  bd.root.append(bd.bar, bd.body);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && openTicket && view === "board" && !e.target.closest?.("select")) closeTicket();
+  });
+  return bd;
+}
+
+function workerLabel(name) {
+  const w = (project?.workers || []).find((x) => x.name === name);
+  return "Worker " + (w ? w.slot : name.split("-").pop());
+}
+
+// workerPill is a ticket's assignee: a dot that shows what the worker is
+// doing, and its name.
+function workerPill(name) {
+  const pill = make("span", "wpill");
+  const w = (project?.workers || []).find((x) => x.name === name);
+  pill.append(make("span", "wdot " + (w ? workerClass(w) : "off")), document.createTextNode(workerLabel(name)));
+  if (w) pill.title = workerLabel(name) + ": " + workerState(w);
+  else pill.title = "This worker was removed";
+  return pill;
+}
+
 function renderBoard() {
-  pj.board.replaceChildren();
+  const b = boardParts();
+  const workers = [...(project.workers || [])].sort((a, c) => a.slot - c.slot);
+  if (boardFilter !== "all" && boardFilter !== "none" && !workers.some((w) => w.name === boardFilter)) boardFilter = "all";
+  // The filter: everything, each worker's, and nobody's.
+  b.filter.replaceChildren();
+  const opts = [["all", "All tickets"], ...workers.map((w) => [w.name, "Worker " + w.slot]), ["none", "Unassigned"]];
+  for (const [v, label] of opts) {
+    const a = make("button", "", label);
+    a.type = "button";
+    a.dataset.filter = v;
+    if (v === boardFilter) a.setAttribute("aria-pressed", "true");
+    a.addEventListener("click", () => { boardFilter = v; localStorage.setItem("boardFilter", v); renderBoard(); });
+    b.filter.append(a);
+  }
+  const shown = project.tickets.filter((t) => boardFilter === "all" || (boardFilter === "none" ? !t.assignee : t.assignee === boardFilter));
+  b.count.textContent = project.tickets.length
+    ? (shown.length === project.tickets.length ? `${shown.length} tickets` : `${shown.length} of ${project.tickets.length} tickets`) : "";
+  b.bar.hidden = !project.tickets.length;
+  b.cols.replaceChildren();
   if (!project.tickets.length) {
-    pj.board.append(make("p", "hint", "No tickets yet. Tell the Leader what to build and it plans the tickets."));
-    return;
+    b.cols.append(make("p", "hint", "No tickets yet. Tell the Leader what to build and it plans the tickets."));
+  } else {
+    for (const [status, label] of COLUMNS) {
+      const ts = shown.filter((t) => t.status === status);
+      const col = make("section", "column " + status);
+      const h = make("h3");
+      h.append(make("span", "sdot " + status), make("span", "", label), make("span", "count", String(ts.length)));
+      const list = make("div", "column-list");
+      for (const t of ts) list.append(ticketCard(t));
+      if (!ts.length) list.append(make("p", "column-empty", "None"));
+      col.append(h, list);
+      b.cols.append(col);
+    }
   }
-  for (const [status, label] of COLUMNS) {
-    const ts = project.tickets.filter((t) => t.status === status);
-    const col = make("section", "column");
-    const h = make("h3", "", label);
-    h.append(make("span", "count", String(ts.length)));
-    col.append(h);
-    for (const t of ts) col.append(ticketCard(t));
-    pj.board.append(col);
-  }
+  renderTicketPanel();
 }
 
 function ticketCard(t) {
-  const card = make("article", "ticket" + (openTicket === t.id ? " open" : ""));
-  const top = make("button", "ticket-top");
-  top.append(make("span", "tid", t.id), make("span", "ttitle", t.title));
-  if (t.assignee) top.append(make("span", "who", "W" + t.assignee.split("-").pop()));
-  top.addEventListener("click", () => { openTicket = openTicket === t.id ? "" : t.id; renderBoard(); });
-  card.append(top);
-  if (openTicket !== t.id) return card;
-  const more = make("div", "ticket-more");
-  if (t.body) more.append(make("p", "tbody", t.body));
-  if (t.notes) more.append(labelled("Review notes", t.notes));
-  if (t.summary) more.append(labelled("Summary", t.summary));
-  if (t.commit) {
-    const p = make("p", "tline");
-    p.append(make("strong", "", "Commit "));
-    if (project.repo) {
-      const a = make("a", "", t.commit.slice(0, 7));
-      a.href = project.repo + "/commit/" + t.commit;
-      a.target = "_blank";
-      a.rel = "noopener";
-      p.append(a);
-    } else p.append(document.createTextNode(t.commit.slice(0, 7)));
-    more.append(p);
-  }
-  if (t.log?.length) {
-    const ul = make("ul", "tlog");
-    for (const l of t.log.slice(-30)) {
-      const li = make("li", l.kind);
-      li.append(make("time", "", new Date(l.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })),
-        document.createTextNode(" " + l.text));
-      ul.append(li);
-    }
-    more.append(ul);
-  }
-  if (t.status !== "in_progress" && t.status !== "review") {
-    const mv = make("select");
-    mv.setAttribute("aria-label", "Move " + t.id);
-    const first = make("option", "", "Move to…");
-    first.value = "";
-    mv.append(first);
-    for (const [s, label] of COLUMNS) {
-      if (s === t.status || s === "in_progress" || s === "review") continue;
-      const o = make("option", "", label);
-      o.value = s;
+  const card = make("button", "ticket" + (openTicket === t.id ? " open" : ""));
+  card.type = "button";
+  card.dataset.id = t.id;
+  card.append(make("span", "ttitle", t.title));
+  const meta = make("span", "tmeta");
+  meta.append(make("span", "tid", t.id));
+  if (t.decision) meta.append(make("span", "tflag", "Waits on " + t.decision));
+  else if (t.notes && t.status !== "done") meta.append(make("span", "tflag", "Sent back"));
+  if (t.assignee) meta.append(workerPill(t.assignee));
+  card.append(meta);
+  card.addEventListener("click", () => openTicketPanel(openTicket === t.id ? "" : t.id));
+  return card;
+}
+
+function openTicketPanel(id) {
+  openTicket = id;
+  shownTicket = "";
+  renderBoard();
+  if (id) bd.panel.focus({ preventScroll: true });
+}
+
+function closeTicket() {
+  const id = openTicket;
+  openTicketPanel("");
+  bd.cols.querySelector(`.ticket[data-id="${id}"]`)?.focus();
+}
+
+// renderTicketPanel draws the open ticket: its properties (status and
+// assignee, both editable while no worker holds it), the description, the
+// review notes and summary, and its activity.
+function renderTicketPanel() {
+  const t = openTicket && project.tickets.find((x) => x.id === openTicket);
+  bd.body.classList.toggle("with-panel", !!t);
+  bd.panel.hidden = !t;
+  if (!t) { openTicket = ""; shownTicket = ""; return; }
+  const key = JSON.stringify([t, project.workers?.map((w) => [w.name, w.state, w.mode, w.ticket, w.project])]);
+  if (key === shownTicket) return;
+  // A menu that is open would close under the user: redraw on the next poll.
+  if (bd.panel.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return;
+  shownTicket = key;
+  const scroll = bd.panel.scrollTop;
+  const p = bd.panel;
+  p.replaceChildren();
+
+  const head = make("header", "tpanel-head");
+  head.append(make("span", "tid", t.id));
+  const close = make("button", "icon-btn tpanel-close", "×");
+  close.type = "button";
+  close.title = "Close (Esc)";
+  close.setAttribute("aria-label", "Close the ticket");
+  close.addEventListener("click", closeTicket);
+  head.append(close);
+  p.append(head, make("h2", "tpanel-title", t.title));
+
+  const held = t.status === "in_progress" || t.status === "review" || (t.status === "blocked" && t.decision);
+  const props = make("dl", "tprops");
+  const prop = (label, value) => { props.append(make("dt", "", label)); const dd = make("dd"); dd.append(value); props.append(dd); };
+
+  // Status: a menu while no worker holds it.
+  const label = Object.fromEntries(COLUMNS);
+  if (held) {
+    const s = make("span", "spill " + t.status);
+    s.append(make("span", "sdot " + t.status), document.createTextNode(label[t.status]));
+    prop("Status", s);
+  } else {
+    const mv = make("select", "tselect");
+    mv.setAttribute("aria-label", "Status of " + t.id);
+    for (const [st, l] of COLUMNS) {
+      if (st === "in_progress" || st === "review") continue;
+      const o = make("option", "", l);
+      o.value = st;
+      if (st === t.status) o.selected = true;
       mv.append(o);
     }
-    mv.addEventListener("change", async () => {
-      if (!mv.value) return;
-      try { project = await post(`/api/projects/${project.id}/tickets/${t.id}`, { status: mv.value }); render(); }
-      catch (e) { pjError(e.message); }
-    });
-    more.append(mv);
+    mv.addEventListener("change", () => ticketChange(t.id, { status: mv.value }));
+    prop("Status", mv);
   }
-  card.append(more);
-  return card;
+
+  // Assignee: a menu of the workers while no worker holds it.
+  const workers = [...(project.workers || [])].sort((a, c) => a.slot - c.slot);
+  if (held || !workers.length) {
+    const v = t.assignee ? workerPill(t.assignee) : make("span", "muted", workers.length ? "Unassigned" : "Unassigned (add a worker with + under Workers)");
+    prop("Assignee", v);
+  } else {
+    const as = make("select", "tselect");
+    as.setAttribute("aria-label", "Assignee of " + t.id);
+    const none = make("option", "", "Unassigned");
+    none.value = "";
+    as.append(none);
+    for (const w of workers) {
+      const o = make("option", "", `Worker ${w.slot}` + (w.mode === "off" ? " (off)" : ""));
+      o.value = w.name;
+      if (w.name === t.assignee) o.selected = true;
+      as.append(o);
+    }
+    if (t.assignee && !workers.some((w) => w.name === t.assignee)) {
+      const o = make("option", "", workerLabel(t.assignee) + " (removed)");
+      o.value = t.assignee;
+      o.selected = true;
+      as.append(o);
+    }
+    as.addEventListener("change", () => ticketChange(t.id, { assignee: as.value }));
+    prop("Assignee", as);
+  }
+  if (t.assignee && t.status === "ready") {
+    const w = workers.find((x) => x.name === t.assignee);
+    if (w && (w.mode === "off" || w.project !== project.id)) {
+      props.append(make("dd", "tprop-note", `Worker ${w.slot} is off: it takes this ticket once it is started (on its page, or ask the Leader).`));
+    }
+  }
+  if (t.decision) {
+    const a = make("a", "", t.decision);
+    a.href = `#/p/${project.id}/decisions`;
+    prop("Waits on", a);
+  }
+  if (t.commit) {
+    let c = document.createTextNode(t.commit.slice(0, 7));
+    if (project.repo) {
+      c = make("a", "", t.commit.slice(0, 7));
+      c.href = project.repo + "/commit/" + t.commit;
+      c.target = "_blank";
+      c.rel = "noopener";
+    }
+    prop("Commit", c);
+  }
+  prop("Updated", document.createTextNode(new Date(t.updated).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })));
+  p.append(props);
+
+  const section = (title, body) => {
+    const s = make("section", "tsection");
+    s.append(make("h3", "", title), body);
+    p.append(s);
+  };
+  section("Description", t.body ? richText(t.body) : make("p", "muted", "No description."));
+  if (t.notes) section("Review notes", richText(t.notes));
+  if (t.summary) section("Summary", richText(t.summary));
+  if (t.log?.length) {
+    const ul = make("ol", "tlog");
+    for (const l of t.log.slice(-50)) {
+      const li = make("li", l.kind);
+      li.append(make("time", "", new Date(l.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })),
+        make("span", "", l.text));
+      ul.append(li);
+    }
+    section("Activity", ul);
+  }
+  p.scrollTop = scroll;
+}
+
+async function ticketChange(id, body) {
+  try {
+    project = await post(`/api/projects/${project.id}/tickets/${id}`, body);
+    shownTicket = "";
+    pjError("");
+    render();
+    loadProjects();
+  } catch (e) { pjError(e.message); shownTicket = ""; renderTicketPanel(); }
 }
 
 function labelled(label, text) {

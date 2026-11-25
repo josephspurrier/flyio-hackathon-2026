@@ -317,13 +317,12 @@ func (d *drivers) refresh(ctx context.Context, owner string, w *workerRec) error
 	return err
 }
 
-// remove destroys the worker's Sprite. A ticket it held goes back to ready.
+// remove destroys the worker's Sprite. Its tickets become unassigned, and
+// the one it was on goes back to ready.
 func (d *drivers) remove(owner, name string) error {
-	var gone *workerRec
 	_, err := d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
 		for i, w := range ws {
 			if w.Name == name {
-				gone = w
 				return append(ws[:i:i], ws[i+1:]...), nil
 			}
 		}
@@ -332,14 +331,23 @@ func (d *drivers) remove(owner, name string) error {
 	if err != nil {
 		return err
 	}
-	if gone.Ticket != "" && gone.Project != "" {
-		d.projects.update(owner, gone.Project, func(p *project) error {
-			if t := p.ticket(gone.Ticket); t != nil && t.Status == stInProgress {
-				t.Status, t.Assignee = stReady, ""
-				t.log("error", "Its worker was removed; back to ready.")
-			}
-			return nil
-		})
+	// Its tickets are nobody's now; the one it was on goes back to ready.
+	if ps, err := d.projects.list(owner); err == nil {
+		for _, ps := range ps {
+			d.projects.update(owner, ps.ID, func(p *project) error {
+				for _, t := range p.Tickets {
+					if t.Assignee != name || t.Status == stDone {
+						continue
+					}
+					t.Assignee = ""
+					if t.Status == stInProgress {
+						t.Status = stReady
+						t.log("error", "Its worker was removed; back to ready, unassigned.")
+					}
+				}
+				return nil
+			})
+		}
 	}
 	d.logMu.Lock()
 	os.Remove(d.logPath(owner, name))
@@ -548,8 +556,9 @@ func (d *drivers) commitLink(c string) string {
 	return c
 }
 
-// assign gives an idle worker the next ready ticket in its project: one
-// the Leader assigned to it first, then one assigned to nobody.
+// assign gives an idle worker the next ready ticket in its project that is
+// assigned to it. An unassigned ticket waits: the user (on the board) or
+// the Leader (assign_ticket) chooses who does it.
 func (d *drivers) assign(ctx context.Context, owner string, w *workerRec) error {
 	if err := d.refresh(ctx, owner, w); err != nil {
 		return err
@@ -564,9 +573,6 @@ func (d *drivers) assign(ctx context.Context, owner string, w *workerRec) error 
 			if t.Assignee == w.Name {
 				pick = t
 				break
-			}
-			if t.Assignee == "" && pick == nil {
-				pick = t
 			}
 		}
 		if pick == nil {
@@ -587,7 +593,7 @@ func (d *drivers) assign(ctx context.Context, owner string, w *workerRec) error 
 		// Not delivered: put it back for the next tick.
 		d.projects.update(owner, w.Project, func(p *project) error {
 			if t := p.ticket(msg.Ticket); t != nil {
-				t.Status, t.Assignee = stReady, ""
+				t.Status = stReady
 			}
 			return nil
 		})

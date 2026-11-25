@@ -18,6 +18,18 @@ SDK models projects, tickets or decisions, so that is our own state.
 
 - **Projects** hold tickets and decisions. A ticket is `backlog`, `ready`,
   `in progress`, `blocked`, `review` or `done`, with an assignee.
+- **Assignment is strict.** A worker takes only ready tickets assigned to
+  it; an unassigned ticket waits. The Leader assigns as it plans
+  (`create_ticket`'s `worker`, or `assign_ticket`; 0 unassigns) and
+  spreads work over the workers there are; the user assigns or unassigns
+  in the board's ticket panel. The assignee survives moves to ready or
+  backlog, `send_back` (back to the same worker) and a failed send; only
+  removing the worker clears it (its tickets become unassigned, the one
+  it was on goes back to ready). It cannot change while the worker holds
+  the ticket (in progress, review, or blocked on its question). Before
+  this, an idle worker took any unassigned ticket, so the user could not
+  say who did what, and a ticket sent back went to whichever worker was
+  free.
 - **Workers** are Sprites, one per worker, created on demand by the hub,
   at most **2 per user** (hard-coded). Each is off, or on in **single**
   (one ticket, then off) or **continuous** mode (keeps taking tickets
@@ -107,6 +119,19 @@ SDK models projects, tickets or decisions, so that is our own state.
   (its tool actions as chips, a worker's news as an "Update" card); Board
   and Decisions are full pages, and the topbar has the project's name, a
   dot per worker (a link to its page) and the switch.
+- **The board's layout** follows Linear and Jira: a toolbar with a filter
+  (All tickets, each worker, Unassigned; remembered in `localStorage`)
+  and a count; six columns that each scroll; cards with the title, the
+  ID, a flag (waits on a decision, sent back) and a worker pill (its dot
+  shows what it is doing). A card opens the ticket in a panel on the
+  right: 440px and docked beside the columns on a wide screen (the
+  columns scroll sideways), laid over them as a drawer below 1180px, the
+  whole screen on a phone. The panel holds the properties (status and
+  assignee as menus while no worker holds the ticket, a note when its
+  worker is off, the decision, the commit), then the description, review
+  notes and summary as Markdown, then the activity. Escape or × closes
+  it. Expanding cards in place, the first design, made the columns jump
+  and left no room for the log; a modal hid the board.
 - **The sidebar's levels:** New chat and Memory; then Chats (grouped by
   day); then Projects, each with its workers nested under it; then
   Workers, only those with no project. Every heading, day group and

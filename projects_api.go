@@ -298,26 +298,58 @@ func (a *app) answerDecision(w http.ResponseWriter, r *http.Request, user string
 }
 
 // moveTicket is the board's manual override: the user moves a ticket that
-// no worker is on.
+// no worker is on, or assigns it to a worker (a worker's name, "" for
+// nobody). A worker takes only ready tickets assigned to it.
 func (a *app) moveTicket(w http.ResponseWriter, r *http.Request, user string) {
-	var in struct{ Status string }
+	var in struct {
+		Status   string
+		Assignee *string
+	}
 	if err := readJSON(r, &in); err != nil {
 		httpErr(w, err)
 		return
 	}
-	p, err := a.projects.update(userHash(user), r.PathValue("id"), func(p *project) error {
+	owner := userHash(user)
+	slot := 0
+	if in.Assignee != nil && *in.Assignee != "" {
+		if a.workers == nil {
+			http.Error(w, "workers are not set up on this server", http.StatusServiceUnavailable)
+			return
+		}
+		for _, x := range a.workers.list(owner) {
+			if x.Name == *in.Assignee {
+				slot = x.Slot
+			}
+		}
+		if slot == 0 {
+			httpErr(w, errNoWorker)
+			return
+		}
+	}
+	p, err := a.projects.update(owner, r.PathValue("id"), func(p *project) error {
 		t := p.ticket(r.PathValue("tid"))
 		if t == nil {
 			return errNoProject
 		}
-		if t.Status == stInProgress || in.Status == stInProgress || in.Status == stReview || !validStatus(in.Status) {
-			return errors.New("a ticket a worker is on cannot be moved, and none can be moved to in progress or review")
+		if in.Status != "" {
+			if t.Status == stInProgress || in.Status == stInProgress || in.Status == stReview || !validStatus(in.Status) {
+				return errors.New("a ticket a worker is on cannot be moved, and none can be moved to in progress or review")
+			}
+			t.Status = in.Status
+			t.log("text", "Moved to "+in.Status+" by the user.")
 		}
-		t.Status, t.Updated = in.Status, time.Now().UTC()
-		if in.Status == stReady || in.Status == stBacklog {
-			t.Assignee = ""
+		if in.Assignee != nil && *in.Assignee != t.Assignee {
+			if t.Status == stInProgress || t.Status == stReview || (t.Status == stBlocked && t.Decision != "") {
+				return errors.New(t.ID + " is with its worker; it can be reassigned once it is back in ready")
+			}
+			t.Assignee = *in.Assignee
+			if slot > 0 {
+				t.log("text", fmt.Sprintf("Assigned to worker %d by the user.", slot))
+			} else {
+				t.log("text", "Unassigned by the user.")
+			}
 		}
-		t.log("text", "Moved to "+in.Status+" by the user.")
+		t.Updated = time.Now().UTC()
 		return nil
 	})
 	if err != nil {

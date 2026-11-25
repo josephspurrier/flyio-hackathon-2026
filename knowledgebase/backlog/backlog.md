@@ -46,6 +46,10 @@ Each item names its first concrete step.
   the hub could hand it the next ticket and queue the answer behind it:
   change `assign` in `workers.go` to skip only workers whose ticket is
   `in_progress`, and extend `TestWorkersEndToEnd`.
+- [ ] **Drag a card between columns and workers** on the board: the
+  panel's menus do it now; drag and drop on desktop (HTML5 `draggable`,
+  a drop calls the same `POST .../tickets/{tid}`) would be quicker for a
+  long plan.
 - [ ] **A bigger live run:** a 3 to 5 ticket project (a small web game) on
   both workers in continuous mode, recording Leader turns, ticket times and
   any send-backs into the ADR's Evidence.

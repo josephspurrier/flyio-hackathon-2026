@@ -36,8 +36,8 @@ const leaderPrompt = `You are the Leader of a software project. You plan the wor
 
 How you work:
 - Turn what the user wants into small tickets a worker can finish in one go (an hour of work at most). Each ticket's body says what to build, where, and how to check it. Use create_ticket. Set a ticket ready when it can start; keep it in backlog when it must wait for another ticket or a decision.
-- Workers pick up ready tickets by themselves, but only while they are on. A worker that is off takes nothing. Use assign_ticket only to send a ticket to one particular worker.
-- Whenever tickets are ready and no worker is on for this project, end your reply by offering to start one, naming it: "T-2 and T-3 are ready. Shall I start worker 1?" With no worker at all, ask the user to add one with + under Workers in the sidebar, and say you will offer to start it when it is ready. Call start_worker only after the user says yes; continuous unless they ask for just one ticket.
+- A worker works only on tickets assigned to it, one at a time, taking its ready ones in order, and only while it is on. An unassigned ticket waits, and so does everything assigned to a worker that is off. Assign each ticket when you create it (create_ticket's worker) or with assign_ticket, spreading the work over the workers there are; the user may also assign or unassign on the board. With no worker yet, leave tickets unassigned and assign them once one is added.
+- Whenever tickets are ready and assigned but their worker is off, end your reply by offering to start it, naming it: "T-2 and T-3 are ready for worker 1. Shall I start it?" With no worker at all, ask the user to add one with + under Workers in the sidebar, and say you will offer to start it when it is ready. Call start_worker only after the user says yes; continuous unless they ask for just one ticket.
 - When you hear a worker was added, say so, and if tickets are ready, offer to start it.
 - When something needs the user (a product choice, a missing detail), use ask_user. It opens a decision the user answers in its own thread. Keep the question specific and put each choice in options (2 to 4, short, each one a complete answer): the user picks one with a button, writes their own, or asks to talk it over with you here. Do not repeat the options in the question.
 - When the user asks to talk a decision over here in the chat, discuss it with them; once it is settled, resolve_decision with what you agreed.
@@ -48,10 +48,11 @@ How you work:
 var leaderTools = []anthropic.ToolUnionParam{
 	ltool("create_ticket", "Create a ticket.", map[string]any{
 		"title": lstr("Short and specific."), "body": lstr("What to build, where, and how to check it."),
-		"status": map[string]any{"type": "string", "enum": []string{stBacklog, stReady}}}, "title", "body", "status"),
+		"status": map[string]any{"type": "string", "enum": []string{stBacklog, stReady}},
+		"worker": map[string]any{"type": "integer", "enum": []int{0, 1, 2}, "description": "The worker to assign it to; 0 or left out for nobody yet."}}, "title", "body", "status"),
 	ltool("update_ticket", "Change a ticket's title, body or status. Statuses: backlog, ready, blocked, done. A ticket a worker is on (in_progress) cannot be changed.", map[string]any{
 		"id": lstr("Such as T-3."), "title": lstr(""), "body": lstr(""), "status": map[string]any{"type": "string", "enum": []string{stBacklog, stReady, stBlocked, stDone}}}, "id"),
-	ltool("assign_ticket", "Send a ready ticket to one worker, by its number (1 or 2), or 0 for whichever is free first.", map[string]any{
+	ltool("assign_ticket", "Assign a ticket to a worker, by its number (1 or 2), or 0 to unassign it. A worker takes only ready tickets assigned to it. The status does not change.", map[string]any{
 		"id": lstr(""), "worker": map[string]any{"type": "integer", "enum": []int{0, 1, 2}}}, "id", "worker"),
 	ltool("ask_user", "Open a decision: one question the user answers in its own thread.", map[string]any{
 		"question": lstr("Specific. The choices go in options, not here."),
@@ -397,6 +398,10 @@ func (l *leaderRunner) do(owner, projectID, name string, in map[string]any) (str
 			}
 			t := p.addTicket(str("title"), str("body"), st)
 			out = fmt.Sprintf("created %s (%s)", t.ID, t.Status)
+			if n, _ := in["worker"].(float64); n >= 1 {
+				t.Assignee = fmt.Sprintf("worker-%s-%d", owner, int(n))
+				out += fmt.Sprintf(" for worker %d", int(n))
+			}
 		case "update_ticket", "assign_ticket", "approve_ticket", "send_back":
 			t := p.ticket(str("id"))
 			if t == nil {
@@ -418,22 +423,19 @@ func (l *leaderRunner) do(owner, projectID, name string, in map[string]any) (str
 						return errors.New("status must be backlog, ready, blocked or done")
 					}
 					t.Status = v
-					if v == stReady || v == stBacklog {
-						t.Assignee = ""
-					}
 				}
 				t.Updated = time.Now().UTC()
 				out = fmt.Sprintf("updated %s (%s)", t.ID, t.Status)
 			case "assign_ticket":
-				if t.Status != stReady && t.Status != stBacklog {
-					return fmt.Errorf("%s is %s; only backlog or ready tickets can be assigned", t.ID, t.Status)
+				if t.Status == stInProgress || t.Status == stReview || (t.Status == stBlocked && t.Decision != "") {
+					return fmt.Errorf("%s is %s with its worker; it can be reassigned once it is back in ready", t.ID, t.Status)
 				}
 				n, _ := in["worker"].(float64)
-				t.Status, t.Assignee = stReady, ""
+				t.Assignee = ""
 				if n >= 1 {
 					t.Assignee = fmt.Sprintf("worker-%s-%d", owner, int(n))
 				}
-				out = fmt.Sprintf("assigned %s to %s", t.ID, map[bool]string{true: "worker " + strconv.Itoa(int(n)), false: "the first free worker"}[n >= 1])
+				out = fmt.Sprintf("assigned %s to %s", t.ID, map[bool]string{true: "worker " + strconv.Itoa(int(n)), false: "nobody"}[n >= 1])
 			case "approve_ticket":
 				if t.Status != stReview {
 					return fmt.Errorf("%s is %s, not in review", t.ID, t.Status)
@@ -445,9 +447,9 @@ func (l *leaderRunner) do(owner, projectID, name string, in map[string]any) (str
 				if t.Status != stReview {
 					return fmt.Errorf("%s is %s, not in review", t.ID, t.Status)
 				}
-				// Any free worker may take it: each ticket starts from a
-				// fresh clone, with the notes, so none has an advantage.
-				t.Status, t.Assignee, t.Notes = stReady, "", clip(str("notes"), 2000)
+				// Back to the same worker, with the notes; reassign it
+				// (assign_ticket) to give it to the other.
+				t.Status, t.Notes = stReady, clip(str("notes"), 2000)
 				t.log("text", "Sent back: "+t.Notes)
 				out = "sent " + t.ID + " back"
 			}
@@ -529,7 +531,7 @@ func (l *leaderRunner) fakeTurn(owner string, p *project, in post, put func(piec
 	case in.From == "event" && strings.Contains(in.Text, "It is set up and ready"):
 		return "A worker was added. Shall I start it?", acts
 	case in.From == "user":
-		run("create_ticket", map[string]any{"title": in.Text, "body": in.Text, "status": stReady})
+		run("create_ticket", map[string]any{"title": in.Text, "body": in.Text, "status": stReady, "worker": float64(1)})
 		return "I made a ticket for that. A worker that is on will pick it up.", acts
 	case strings.Contains(in.Text, "waits for your review"):
 		id := strings.Fields(in.Text)[0]
