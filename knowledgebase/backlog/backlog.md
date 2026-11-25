@@ -53,6 +53,11 @@ Each item names its first concrete step.
 - [ ] **Stop from the board:** a Stop button in the ticket panel for an
   in-progress ticket, calling `POST /api/workers/{name}/stop` for its
   assignee, so you need not open the worker page.
+- [ ] **Resume button on the Stopped card:** one click sends "continue" as
+  a resume, for a user who does not think to type it.
+- [ ] **Bound a resumed run's context:** a long ticket stopped and resumed
+  several times grows `state/<ticket>.json` without limit; clip old tool
+  results the way `noteTicket` clips steps.
 - [ ] **A bigger live run:** a 3 to 5 ticket project (a small web game) on
   both workers in continuous mode, recording Leader turns, ticket times and
   any send-backs into the ADR's Evidence.

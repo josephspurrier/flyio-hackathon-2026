@@ -171,6 +171,28 @@ SDK models projects, tickets or decisions, so that is our own state.
   would ignore the file and run the ticket again); `drain` finds
   the stop file still there and ends that message as stopped without
   running it.
+- **A worker is one conversation.** The page shows a worker's tickets and
+  its chat as one thread, and the user reads it that way: after stopping
+  T-9 they typed "Continue" and the chat, a separate model conversation
+  that never saw T-9, asked what to continue. Three changes make the
+  model's context match the page:
+  - A stop keeps the run. `loop` saves its messages to
+    `state/<ticket>.json` (`Stopped`), with a result for every tool call
+    of the last turn (the cut command's output marked as stopped, calls
+    not run saying so), since the API refuses a call without a result.
+  - The hub routes the next message to it. `apply` records the ticket on
+    the worker (`Stopped`); `chat` sends what the user says as a `resume`
+    while that ticket is still blocked on the worker, and the run carries
+    on with "The user stopped you here, then said: ...". A ticket set
+    ready again on the board resumes the same way. Taking another ticket
+    or `/clear` drops the routing; the saved run stays for the board.
+  - Every ticket run leaves a note in `state/chat.json`: a turn with the
+    ticket, its steps (the newest 40, each clipped) and how it ended, so
+    a chat about it later knows what was done. The chat prompt says these
+    notes are its own ticket work.
+  - The stopped ticket's changes stay in the checkout. A different ticket
+    starting first stashes them as `wip-<ticket>` (the plain reset would
+    lose them), and the resume pops that stash on a fresh main.
 - **Keeping Sprites awake:** a Sprite pauses about 30 s after its last
   activity, and only exec sessions, open connections to its URL and
   services handling traffic count. A worker running a 90 s command under
@@ -213,7 +235,7 @@ SDK models projects, tickets or decisions, so that is our own state.
   chat and stopped again after the reply. On the worker, a chat uses its
   own prompt (brief, read aloud, look before answering) and tools: the
   ticket tools minus `finish`/`ask`, plus `push`, which commits and pushes
-  only when the user asks; uncommitted changes are discarded at the next
+  only when the user asks; uncommitted changes are stashed at the next
   ticket. The last 12 exchanges are kept in `state/chat.json`, so it
   remembers the conversation. The checkout is cloned or refreshed first
   unless it has uncommitted work from an earlier chat. The reply is not

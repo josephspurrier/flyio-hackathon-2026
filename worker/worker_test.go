@@ -195,6 +195,77 @@ func TestStop(t *testing.T) {
 	}
 }
 
+// A stopped ticket keeps its conversation and its changes: another ticket
+// in between shelves the changes, and a resume carries on with both. Each
+// run leaves a note in the chat's memory.
+func TestStopResume(t *testing.T) {
+	bare, dir := bareRepo(t), t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		Run(ctx, Config{Dir: dir, RepoURL: bare, Fake: true, Out: io.Discard, Poll: 20 * time.Millisecond})
+	}()
+	put(t, dir, "1-T-3.json", Message{Kind: "ticket", Ticket: "T-3", Folder: "demo", Project: "Demo", Title: "Sleep, then write"})
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if b, _ := os.ReadFile(filepath.Join(dir, "outbox", "events.jsonl")); strings.Contains(string(b), "sleep 59.71") {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("the command never started: %s", b)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "repo", "demo", "partial.txt"), []byte("half done\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "inbox", "stop"), []byte("T-3"), 0o600)
+	if ev := events(t, dir, 1); ev[0].Kind != "stopped" {
+		t.Fatalf("got %+v", ev)
+	}
+	var st state
+	b, _ := os.ReadFile(filepath.Join(dir, "state", "T-3.json"))
+	if json.Unmarshal(b, &st) != nil || !st.Stopped || len(st.Messages) != 2 || len(st.Results) != 1 {
+		t.Fatalf("the stopped run was not kept: %s", b)
+	}
+	put(t, dir, "2-T-4.json", Message{Kind: "ticket", Ticket: "T-4", Folder: "demo", Project: "Demo", Title: "Write a note"})
+	if ev := events(t, dir, 2); ev[1].Kind != "done" {
+		t.Fatalf("got %+v", ev)
+	}
+	git := func(args ...string) string {
+		out, _ := exec.Command("git", append([]string{"-C", filepath.Join(dir, "repo")}, args...)...).CombinedOutput()
+		return string(out)
+	}
+	if !strings.Contains(git("stash", "list"), "wip-T-3") {
+		t.Fatalf("T-3's changes were not shelved: %s", git("stash", "list"))
+	}
+	put(t, dir, "3-T-3.json", Message{Kind: "resume", Ticket: "T-3", Text: "continue"})
+	ev := events(t, dir, 3)
+	if ev[2].Kind != "done" || ev[2].Commit == "" {
+		t.Fatalf("got %+v", ev)
+	}
+	if s := git("stash", "list"); s != "" {
+		t.Fatalf("the stash is left: %s", s)
+	}
+	if files := git("show", "--name-only", "--format=", "HEAD"); !strings.Contains(files, "demo/partial.txt") || !strings.Contains(files, "demo/t-3.md") {
+		t.Fatalf("the resumed commit lacks the work: %s", files)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "state", "T-3.json")); err == nil {
+		t.Fatal("the finished run's state is left")
+	}
+	var cs chatState
+	b, _ = os.ReadFile(filepath.Join(dir, "state", "chat.json"))
+	json.Unmarshal(b, &cs)
+	if len(cs.Turns) != 3 {
+		t.Fatalf("want a note per run, got %d: %s", len(cs.Turns), b)
+	}
+	for i, want := range []string{"stopped me", "Finished", "Finished"} {
+		if !strings.Contains(string(mustJSON(cs.Turns[i])), want) {
+			t.Errorf("note %d lacks %q: %s", i, want, mustJSON(cs.Turns[i]))
+		}
+	}
+	if !strings.Contains(string(mustJSON(cs.Turns[2])), "continue") {
+		t.Errorf("the resume note lacks what the user said: %s", mustJSON(cs.Turns[2]))
+	}
+}
+
+func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
+
 func TestEditFile(t *testing.T) {
 	d := t.TempDir()
 	os.WriteFile(filepath.Join(d, "a.txt"), []byte("x y x"), 0o644)

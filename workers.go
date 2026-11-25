@@ -51,6 +51,11 @@ type workerRec struct {
 	// the worker's usage events), for the page's "Working" line. It goes
 	// into the run's last log line and back to zero when the run ends.
 	Tokens int64 `json:"tokens,omitempty"`
+	// Stopped is the ticket the user last stopped on this worker. The
+	// worker kept its whole conversation, so the next thing the user says
+	// on the worker's page goes back to that ticket (a resume) rather than
+	// to a chat that never saw it. Taking another ticket clears it.
+	Stopped string `json:"stopped,omitempty"`
 
 	answered string // the chat apply saw answered, during one follow
 }
@@ -506,7 +511,7 @@ func (d *drivers) follow(ctx context.Context, owner string, w *workerRec) error 
 		for _, x := range ws {
 			if x.Name == w.Name {
 				x.Offset += int64(end + 1)
-				x.Ticket, x.Mode, x.Tokens = w.Ticket, w.Mode, w.Tokens
+				x.Ticket, x.Mode, x.Tokens, x.Stopped = w.Ticket, w.Mode, w.Tokens, w.Stopped
 				// A chat sent while this tick ran is still waiting.
 				if chat == "" && x.Chat == w.answered {
 					x.Chat = ""
@@ -573,8 +578,8 @@ func (d *drivers) apply(owner string, w *workerRec, e worker.Event) {
 			if w.Ticket == t.ID {
 				w.Ticket = ""
 			}
-			w.Mode = modeOff
-			tell = fmt.Sprintf("The user stopped %s %q on worker %d. It is blocked and the worker is off; wait for the user to say what to do with it.", t.ID, t.Title, w.Slot)
+			w.Mode, w.Stopped = modeOff, t.ID
+			tell = fmt.Sprintf("The user stopped %s %q on worker %d. It is blocked and the worker is off; wait for the user to say what to do with it. The worker kept its work: setting the ticket ready, or the user talking to the worker, carries on from where it stopped.", t.ID, t.Title, w.Slot)
 		case "error":
 			t.log("error", e.Text)
 			t.Status = stBlocked
@@ -654,7 +659,7 @@ func (d *drivers) assign(ctx context.Context, owner string, w *workerRec) error 
 	_, err = d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
 		for _, x := range ws {
 			if x.Name == w.Name {
-				x.Ticket = msg.Ticket
+				x.Ticket, x.Stopped = msg.Ticket, ""
 			}
 		}
 		return ws, nil
@@ -709,6 +714,79 @@ func (d *drivers) answer(owner, projectID, ticketID, text string) error {
 // reply is in; a busy one answers after its ticket, since it works one
 // inbox file at a time. It returns the chat's id, which the reply's events
 // carry.
+// resume sends what the user said to the ticket they stopped on this
+// worker, when there is one and it is still blocked on this worker: the
+// worker carries on that ticket's own conversation with it, so "continue"
+// means what it says. It reports false when there is none, for a chat.
+func (d *drivers) resume(owner, name, text string) (bool, error) {
+	var w workerRec
+	for _, x := range d.list(owner) {
+		if x.Name == name {
+			w = *x
+		}
+	}
+	if w.Stopped == "" || w.Ticket != "" || w.Chat != "" || w.State != wReady {
+		return false, nil
+	}
+	var m worker.Message
+	_, err := d.projects.update(owner, w.Project, func(p *project) error {
+		t := p.ticket(w.Stopped)
+		if t == nil || t.Status != stBlocked || t.Assignee != name {
+			return errNothing
+		}
+		t.Status, t.Decision = stInProgress, ""
+		t.log("started", "The user carried it on from the worker's page: "+clip(text, 300))
+		m = worker.Message{Kind: "resume", Ticket: t.ID, Text: clip(text, 8000), Folder: p.Slug, Project: p.Name, Title: t.Title, Body: t.Body, Notes: t.Notes, Brief: p.Brief}
+		return nil
+	})
+	if errors.Is(err, errNothing) || errors.Is(err, errNoProject) {
+		d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+			for _, x := range ws {
+				if x.Name == name && x.Stopped == w.Stopped {
+					x.Stopped = ""
+				}
+			}
+			return ws, nil
+		})
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	err = d.refresh(ctx, owner, &w)
+	if err == nil {
+		err = d.send(ctx, name, m)
+	}
+	if err == nil {
+		err = d.api.start(ctx, name, "worker")
+	}
+	if err != nil {
+		d.projects.update(owner, w.Project, func(p *project) error {
+			if t := p.ticket(m.Ticket); t != nil && t.Status == stInProgress {
+				t.Status = stBlocked
+			}
+			return nil
+		})
+		return false, err
+	}
+	d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+		for _, x := range ws {
+			if x.Name == name {
+				x.Ticket, x.Stopped = m.Ticket, ""
+			}
+		}
+		return ws, nil
+	})
+	d.note(owner, name, wlogLine{Kind: "say", Project: w.Project, Ticket: m.Ticket, Text: text})
+	if d.leader != nil {
+		go d.leader.event(owner, w.Project, fmt.Sprintf("The user carried on %s %q on worker %d from the worker's page; it is in progress again.", m.Ticket, m.Title, w.Slot))
+	}
+	d.nudge()
+	return true, nil
+}
+
 // briefChanged tells each worker on the project that its description
 // changed, as a line on the worker's page. The worker itself gets the new
 // description with its next ticket or message (worker.Message.Brief); no
@@ -814,6 +892,16 @@ func (d *drivers) clear(owner, name string) error {
 			return fmt.Errorf("clear the worker's chat: %w", err)
 		}
 	}
+	// A cleared page starts a new conversation: what is said next is a
+	// chat, not the stopped ticket's resume.
+	d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+		for _, x := range ws {
+			if x.Name == name {
+				x.Stopped = ""
+			}
+		}
+		return ws, nil
+	})
 	d.note(owner, name, wlogLine{Kind: "clear"})
 	return nil
 }
@@ -822,6 +910,9 @@ func (d *drivers) chat(owner, name, text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return "", errors.New("say something")
+	}
+	if ok, err := d.resume(owner, name, text); ok || err != nil {
+		return "", err
 	}
 	id := fmt.Sprintf("c-%d", time.Now().UnixNano())
 	var w workerRec

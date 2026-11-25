@@ -413,7 +413,7 @@ func TestStopRun(t *testing.T) {
 	ls.create(context.Background(), "w1")
 	p, _ := projects.create(owner, "Demo", "")
 	projects.update(owner, p.ID, func(p *project) error {
-		p.addTicket("Long job", "", stInProgress)
+		p.addTicket("Long job", "", stInProgress).Assignee = "w1"
 		return nil
 	})
 	d.save(owner, []*workerRec{{Name: "w1", Slot: 1, Mode: modeOff, State: wReady}})
@@ -437,5 +437,34 @@ func TestStopRun(t *testing.T) {
 	h := d.history(owner, "w1")
 	if last := h[len(h)-1]; last.Kind != "stopped" || last.Tokens != 3700 {
 		t.Fatalf("log %+v", h)
+	}
+	// What the user says next goes back to the stopped ticket.
+	if w.Stopped != "T-1" {
+		t.Fatalf("Stopped %q", w.Stopped)
+	}
+	d.save(owner, []*workerRec{w})
+	// Its service counts as running, so the inbox stays for the test to read.
+	done := make(chan struct{})
+	close(done)
+	ls.mu.Lock()
+	ls.svcs["w1"], ls.run["w1"], ls.done["w1"] = serviceSpec{Name: "worker"}, func() {}, done
+	ls.mu.Unlock()
+	id, err := d.chat(owner, "w1", "continue")
+	if err != nil || id != "" {
+		t.Fatalf("chat after a stop: %q, %v", id, err)
+	}
+	inbox, _ := filepath.Glob(ls.file("w1", wDir+"/inbox/*-T-1.json"))
+	var m worker.Message
+	if len(inbox) == 1 {
+		b, _ := os.ReadFile(inbox[0])
+		json.Unmarshal(b, &m)
+	}
+	if m.Kind != "resume" || m.Text != "continue" || m.Title != "Long job" {
+		t.Fatalf("inbox %v: %+v", inbox, m)
+	}
+	got, _ = projects.get(owner, p.ID)
+	ws := d.list(owner)
+	if tk := got.ticket("T-1"); tk.Status != stInProgress || ws[0].Ticket != "T-1" || ws[0].Stopped != "" {
+		t.Fatalf("after resume: ticket %s, worker %+v", tk.Status, ws[0])
 	}
 }

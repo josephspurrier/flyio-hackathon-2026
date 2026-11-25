@@ -21,9 +21,16 @@ another message is dropped, that one naming the run ends it as `stopped`
 within a poll with no `sleep 59.71` left running (the process group is
 killed, background children included), and that a stop written before a
 message starts (a hung worker restarted) ends it without running it.
-`TestStopRun` (`projects_test.go`) checks the hub refuses an idle worker,
-writes the stop file with the ticket's id, and on `stopped` blocks the
-ticket, turns the worker off and logs the run's tokens. `TestTicketOrder`
+`TestStopResume` (`worker/worker_test.go`) stops a ticket mid-command
+(a title with "sleep") with a file left half written, checks the run is
+saved, runs another ticket in between (the half-done file goes into a
+`wip-T-3` stash), resumes with "continue" and checks the commit has both
+the half-done file and the finished work, the stash is gone, and the
+chat's memory holds a note per run. `TestStopRun` (`projects_test.go`)
+checks the hub refuses an idle worker, writes the stop file with the
+ticket's id, on `stopped` blocks the ticket, turns the worker off and logs
+the run's tokens, and then that a chat message becomes a `resume` of that
+ticket. `TestTicketOrder`
 covers `place` and `prioritize`.
 
 ## The page (`make smoke`)

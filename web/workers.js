@@ -378,7 +378,10 @@ async function workerSay(text, user) {
     addError(/limit/.test(e.message) ? "Daily limit reached. Come back tomorrow." : "Couldn't send that: " + e.message);
     return;
   }
-  setStatus("thinking", "Worker is working");
+  // No chat id: it went to the ticket stopped on this worker, which carries
+  // on where it was (its Working line shows that), so nothing is read aloud.
+  if (wkSent) setStatus("thinking", "Worker is working");
+  else idleStatus();
   // The message just typed is on screen already: count it as shown so the
   // redraw keeps it still. The redraw comes anyway (the chat changes the
   // log's key), so workerShown is left alone: clearing it made the redraw
@@ -560,7 +563,7 @@ function addWorkerLine(l, tools) {
       m.msg.classList.add("wstopped");
       m.body.prepend(make("span", "from", "Stopped · " + (where || "message")));
       m.textEl.textContent = l.ticket
-        ? "You stopped it. The ticket is blocked and this worker is off: set it ready on the board, or tell the Leader what to do."
+        ? "You stopped it. It kept its work: say what to do here (\"continue\" will do) and it carries on where it stopped, or set the ticket ready on the board."
         : "You stopped it.";
       break;
     }

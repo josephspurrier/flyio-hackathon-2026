@@ -64,6 +64,11 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   a stopped ticket goes to blocked and the worker turns off. A worker that
   does not answer a Stop within 45 s is restarted. Done cards show the
   tokens the run spent.
+- **One conversation per worker.** A stopped ticket keeps its whole run
+  and its changes: say "continue" (or anything else) on the worker's page
+  and it carries on from the step it was on, or set it ready on the board.
+  Every ticket run also leaves a note in the worker's chat memory, so a
+  chat afterwards knows what each ticket did.
 - **Workers stay awake while they work.** A Sprite pauses about 30 s
   after its last activity, and running commands and model calls do not
   count. Each run holds its worker Sprite up with the Sprites Tasks API,

@@ -32,10 +32,10 @@ import (
 
 // Message is one inbox file.
 type Message struct {
-	Kind    string `json:"kind"` // ticket, answer or chat
+	Kind    string `json:"kind"` // ticket, answer, resume (a stopped ticket, with Text) or chat
 	Ticket  string `json:"ticket"`
 	Chat    string `json:"chat,omitempty"` // for kind chat: its id, c-<digits>
-	Text    string `json:"text,omitempty"` // for kind chat: what the user said
+	Text    string `json:"text,omitempty"` // for kind chat or resume: what the user said
 	Folder  string `json:"folder"`         // the project's folder in the repo
 	Project string `json:"project"`
 	Title   string `json:"title,omitempty"`
@@ -112,7 +112,10 @@ func Run(ctx context.Context, cfg Config) {
 type worker struct {
 	cfg   Config
 	model model
-	mu    sync.Mutex // the outbox
+	mu    sync.Mutex // the outbox, and trail
+	// trail is what the ticket in hand has done so far (its steps and
+	// what it said), for the note noteTicket leaves in the chat.
+	trail []string
 }
 
 // drain handles inbox files oldest first. A file is moved to done/ only
@@ -148,6 +151,9 @@ func (w *worker) drain(ctx context.Context) {
 			// Stopped before it began: after a restart of a hung worker.
 			last = Event{Kind: "stopped", Ticket: m.Ticket, Chat: m.Chat, Text: "Stopped by the user."}
 		} else {
+			w.mu.Lock()
+			w.trail = nil
+			w.mu.Unlock()
 			mctx, cancel := context.WithCancel(ctx)
 			Hold(mctx, "worker-run")
 			stopped := w.watchStop(mctx, cancel, id)
@@ -166,6 +172,9 @@ func (w *worker) drain(ctx context.Context) {
 		// service the moment it reads that event, and a file still in
 		// the inbox would run the ticket again at the next start.
 		os.Rename(n, filepath.Join(w.cfg.Dir, "inbox", "done", filepath.Base(n)))
+		if m.Kind != "chat" && valid {
+			w.noteTicket(m, last)
+		}
 		w.emit(last)
 	}
 }
@@ -234,6 +243,9 @@ func (w *worker) emit(e Event) {
 	b = append(b, '\n')
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if e.Ticket != "" && (e.Kind == "tool" || e.Kind == "text") {
+		w.trail = append(w.trail, e.Kind+": "+clip(e.Text, trailLine))
+	}
 	f, err := os.OpenFile(filepath.Join(w.cfg.Dir, "outbox", "events.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err == nil {
 		f.Write(b)
@@ -244,7 +256,13 @@ func (w *worker) emit(e Event) {
 
 // state is a ticket paused on a question: the conversation so far and the
 // tool results of the round that asked, which go back with the answer.
+// state is a ticket's conversation, saved when it pauses: on a question
+// (AskID names the ask_user call the answer goes to) or on a stop (Stopped;
+// Results then holds a result for every call of the last turn, the cut
+// ones saying so). An answer or a resume carries on from it, with all the
+// context the run had.
 type state struct {
+	Stopped  bool                               `json:"stopped,omitempty"`
 	Msg      Message                            `json:"msg"`
 	Messages []anthropic.MessageParam           `json:"messages"`
 	Results  []anthropic.ContentBlockParamUnion `json:"results"`
@@ -261,30 +279,104 @@ func (w *worker) handle(ctx context.Context, m Message) (Event, error) {
 	repo := filepath.Join(w.cfg.Dir, "repo")
 	switch m.Kind {
 	case "ticket":
+		if st, err := w.loadState(m.Ticket); err == nil && st.Stopped {
+			// Set ready again after a stop: carry on from where it was
+			// rather than start over, with the ticket as it is now.
+			st.Msg.Body, st.Msg.Notes = m.Body, m.Notes
+			m.Kind, m.Text = "resume", "The ticket is yours again: carry on with it."
+			return w.resume(ctx, m, repo, st)
+		}
 		w.emit(Event{Kind: "started", Ticket: m.Ticket, Text: m.Title})
+		w.shelve(ctx, repo)
 		if err := w.fresh(ctx, repo); err != nil {
 			return Event{}, fmt.Errorf("git: %w", err)
 		}
 		os.MkdirAll(filepath.Join(repo, m.Folder), 0o755)
 		msgs := []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(ticketPrompt(m)))}
 		return w.loop(ctx, m, repo, msgs)
-	case "answer":
-		b, err := os.ReadFile(w.statePath(m.Ticket))
+	case "answer", "resume":
+		st, err := w.loadState(m.Ticket)
+		if err != nil && m.Kind == "resume" && m.Body != "" {
+			// Nothing saved (stopped before the run could keep it): start
+			// the ticket again, with what the user said.
+			m.Kind = "ticket"
+			m.Notes = strings.TrimSpace(m.Notes + "\n\nThe user stopped an earlier try at this, then said: " + m.Text)
+			return w.handle(ctx, m)
+		}
 		if err != nil {
 			return Event{}, fmt.Errorf("no paused work for %s", m.Ticket)
 		}
-		var st state
-		if err := json.Unmarshal(b, &st); err != nil {
-			return Event{}, err
-		}
-		w.emit(Event{Kind: "text", Ticket: m.Ticket, Text: "Got the answer, carrying on."})
-		res := append(st.Results, anthropic.NewToolResultBlock(st.AskID, "The answer: "+m.Answer, false))
-		msgs := append(st.Messages, anthropic.NewUserMessage(res...))
-		return w.loop(ctx, st.Msg, repo, msgs)
+		return w.resume(ctx, m, repo, st)
 	case "chat":
 		return w.chat(ctx, m, repo)
 	}
 	return Event{}, fmt.Errorf("unknown message kind %q", m.Kind)
+}
+
+func (w *worker) loadState(ticket string) (state, error) {
+	var st state
+	b, err := os.ReadFile(w.statePath(ticket))
+	if err == nil {
+		err = json.Unmarshal(b, &st)
+	}
+	return st, err
+}
+
+// resume carries on a paused ticket: with the answer to its question, or
+// after a stop with what the user said.
+func (w *worker) resume(ctx context.Context, m Message, repo string, st state) (Event, error) {
+	res := st.Results
+	if m.Kind == "answer" && st.AskID != "" {
+		w.emit(Event{Kind: "text", Ticket: m.Ticket, Text: "Got the answer, carrying on."})
+		res = append(res, anthropic.NewToolResultBlock(st.AskID, "The answer: "+m.Answer, false))
+	} else {
+		w.emit(Event{Kind: "started", Ticket: m.Ticket, Text: st.Msg.Title})
+		if err := w.unshelve(ctx, repo, m.Ticket); err != nil {
+			return Event{}, fmt.Errorf("git: %w", err)
+		}
+		said := strings.TrimSpace(m.Text + m.Answer)
+		if said == "" {
+			said = "Carry on."
+		}
+		res = append(res, anthropic.NewTextBlock("The user stopped you here, then said: "+said))
+	}
+	if m.Brief != "" {
+		st.Msg.Brief = m.Brief
+	}
+	msgs := append(st.Messages, anthropic.NewUserMessage(res...))
+	return w.loop(ctx, st.Msg, repo, msgs)
+}
+
+// A stopped ticket's changes stay in the checkout, so a resume (or a chat
+// about it) finds them. A different ticket starting then shelves them in a
+// stash named for the stopped one, and its resume takes them back.
+func (w *worker) shelve(ctx context.Context, repo string) {
+	b, err := os.ReadFile(filepath.Join(w.cfg.Dir, "state", "stopped"))
+	if err != nil {
+		return
+	}
+	if st, err := w.git(ctx, repo, "status", "--porcelain"); err == nil && st != "" {
+		w.git(ctx, repo, "stash", "push", "-u", "-m", "wip-"+strings.TrimSpace(string(b)))
+	}
+	os.Remove(filepath.Join(w.cfg.Dir, "state", "stopped"))
+}
+
+func (w *worker) unshelve(ctx context.Context, repo, ticket string) error {
+	if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
+		return w.fresh(ctx, repo)
+	}
+	list, _ := w.git(ctx, repo, "stash", "list", "--format=%gd %s")
+	for _, l := range strings.Split(list, "\n") {
+		ref, msg, _ := strings.Cut(strings.TrimSpace(l), " ")
+		if strings.HasSuffix(msg, "wip-"+ticket) {
+			if err := w.fresh(ctx, repo); err != nil {
+				return err
+			}
+			_, err := w.git(ctx, repo, "stash", "pop", ref)
+			return err
+		}
+	}
+	return nil // as the stop left it, or nothing was changed
 }
 
 // briefNote tells the chat about the project description when it is new
@@ -359,6 +451,12 @@ func (w *worker) loop(ctx context.Context, m Message, repo string, msgs []anthro
 	for round := 0; round < maxRounds; round++ {
 		msg, err := w.model.next(ctx, false, msgs)
 		if err != nil {
+			if ctx.Err() != nil {
+				// Stopped while the model thought: msgs ends on the user's
+				// turn, and the resume's note follows it as another (the API
+				// joins consecutive user turns).
+				return Event{}, w.saveStopped(m, msgs, nil, ctx.Err())
+			}
 			return Event{}, fmt.Errorf("model: %w", err)
 		}
 		spent += msg.Usage.OutputTokens
@@ -394,13 +492,22 @@ func (w *worker) loop(ctx context.Context, m Message, repo string, msgs []anthro
 					continue
 				}
 				w.emit(Event{Kind: "tool", Ticket: m.Ticket, Text: clip(describe(b.Name, in), toolCmdMax)})
+				if ctx.Err() != nil {
+					continue // stopped: saveStopped answers the calls not run
+				}
 				out, err := runTool(ctx, repo, b.Name, in)
 				if err != nil {
 					out = "Error: " + err.Error()
 				}
+				if ctx.Err() != nil {
+					out += "\n(The user stopped you while this ran.)"
+				}
 				w.result(Event{Ticket: m.Ticket}, out, err)
 				results = append(results, anthropic.NewToolResultBlock(b.ID, out, err != nil))
 			}
+		}
+		if ctx.Err() != nil {
+			return Event{}, w.saveStopped(m, msgs, answerAll(msg, results), ctx.Err())
 		}
 		if finished || (msg.StopReason != anthropic.StopReasonToolUse && askID == "") {
 			if summary == "" {
@@ -424,6 +531,33 @@ func (w *worker) loop(ctx context.Context, m Message, repo string, msgs []anthro
 		msgs = append(msgs, anthropic.NewUserMessage(results...))
 	}
 	return Event{}, fmt.Errorf("gave up after %d rounds", maxRounds)
+}
+
+// saveStopped keeps a stopped ticket's conversation for a resume, and
+// returns err (the stop) for the caller to report.
+func (w *worker) saveStopped(m Message, msgs []anthropic.MessageParam, results []anthropic.ContentBlockParamUnion, err error) error {
+	b, _ := json.Marshal(state{Stopped: true, Msg: m, Messages: msgs, Results: results})
+	os.WriteFile(w.statePath(m.Ticket), b, 0o600)
+	os.WriteFile(filepath.Join(w.cfg.Dir, "state", "stopped"), []byte(m.Ticket), 0o600)
+	return err
+}
+
+// answerAll adds a result for each tool call of msg that has none (those
+// the stop cut off, and an ask_user or finish in the same turn), since the
+// API refuses a call without its result.
+func answerAll(msg *anthropic.Message, results []anthropic.ContentBlockParamUnion) []anthropic.ContentBlockParamUnion {
+	has := map[string]bool{}
+	for _, r := range results {
+		if r.OfToolResult != nil {
+			has[r.OfToolResult.ToolUseID] = true
+		}
+	}
+	for _, block := range msg.Content {
+		if b, ok := block.AsAny().(anthropic.ToolUseBlock); ok && !has[b.ID] {
+			results = append(results, anthropic.NewToolResultBlock(b.ID, "Not run: the user stopped you first.", true))
+		}
+	}
+	return results
 }
 
 func lastText(msg *anthropic.Message) string {
@@ -490,8 +624,8 @@ const chatSystemPrompt = `You are a coding worker on a Linux machine of your own
 
 - Answer briefly and plainly: a few sentences, no tables or headings, lists only when asked. Lead with the answer.
 - Look before you answer: read the files or run the command instead of guessing, and say what you checked.
-- You also work tickets from a project board; those arrive separately. Here you talk and do what you are asked.
-- Commit and push only when asked, with the push tool. Changes you do not push are thrown away when your next ticket starts, so say so if you leave any.
+- You also work tickets from a project board. Each ticket run shows up in this conversation as a note of what it was and what you did, so when the user asks about it or says "continue", that is what they mean. Otherwise you talk and do what you are asked.
+- Commit and push only when asked, with the push tool. Changes you do not push are put aside when your next ticket starts, so say so if you leave any.
 - When you change files, stay in the project's folder unless told otherwise. No secrets in files or replies.`
 
 var chatTools = append(append([]anthropic.ToolUnionParam{}, tools[:6]...),
@@ -508,6 +642,77 @@ type chatState struct {
 	// Brief is the project description the chat was last told, so a
 	// changed one is passed on once, not with every message.
 	Brief string `json:"brief,omitempty"`
+}
+
+// The page shows a worker's tickets and its chat as one conversation, so
+// the chat model is given the tickets too: each ticket run (a start, an
+// answer, a resume) ends with a note in chat.json, a turn of its own that
+// says what the ticket was, the steps taken and how it ended. A stopped
+// ticket keeps its full conversation besides (state/<ticket>.json), and
+// the hub sends the next thing the user says to it as a resume, not here.
+const (
+	trailLine  = 300 // a step's text in the note
+	trailSteps = 40  // the newest steps kept
+	noteBody   = 2000
+)
+
+func (w *worker) noteTicket(m Message, last Event) {
+	w.mu.Lock()
+	trail := w.trail
+	w.trail = nil
+	w.mu.Unlock()
+	title, body, project := m.Title, m.Body, m.Project
+	if st, err := w.loadState(m.Ticket); err == nil {
+		title, body, project = st.Msg.Title, st.Msg.Body, st.Msg.Project
+	}
+	var ask strings.Builder
+	switch m.Kind {
+	case "ticket":
+		fmt.Fprintf(&ask, "[Not typed by the user: a ticket from the board.] Ticket %s %q, project %q:\n%s", m.Ticket, title, project, clip(body, noteBody))
+		if m.Notes != "" {
+			fmt.Fprintf(&ask, "\n\nSent back after review: %s", clip(m.Notes, noteBody))
+		}
+	case "answer":
+		fmt.Fprintf(&ask, "[Not typed here: the answer to your question on %s.] %s", m.Ticket, clip(m.Answer, noteBody))
+	default:
+		said := m.Text
+		if said == "" {
+			said = "Carry on."
+		}
+		fmt.Fprintf(&ask, "[About ticket %s %q, which you were stopped on.] %s", m.Ticket, title, clip(said, noteBody))
+	}
+	var did strings.Builder
+	did.WriteString("[My notes on the ticket run.]\n")
+	if len(trail) > trailSteps {
+		fmt.Fprintf(&did, "(%d earlier steps left out)\n", len(trail)-trailSteps)
+		trail = trail[len(trail)-trailSteps:]
+	}
+	for _, t := range trail {
+		did.WriteString("- " + t + "\n")
+	}
+	switch last.Kind {
+	case "done":
+		fmt.Fprintf(&did, "Finished and pushed (commit %s): %s", last.Commit, last.Text)
+	case "question":
+		fmt.Fprintf(&did, "Paused to ask the user: %s", last.Text)
+	case "stopped":
+		did.WriteString("The user stopped me here. My changes are still in the checkout, and the whole run is saved: what the user says next goes back to that run.")
+	default:
+		fmt.Fprintf(&did, "It ended with an error: %s", last.Text)
+	}
+	p := filepath.Join(w.cfg.Dir, "state", "chat.json")
+	var st chatState
+	if b, err := os.ReadFile(p); err == nil {
+		json.Unmarshal(b, &st)
+	}
+	st.Turns = append(st.Turns, []anthropic.MessageParam{
+		anthropic.NewUserMessage(anthropic.NewTextBlock(ask.String())),
+		anthropic.NewAssistantMessage(anthropic.NewTextBlock(did.String())),
+	})
+	st.Turns = st.Turns[max(0, len(st.Turns)-chatTurns):]
+	b, _ := json.Marshal(st)
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	os.WriteFile(p, b, 0o600)
 }
 
 func (w *worker) chat(ctx context.Context, m Message, repo string) (Event, error) {
@@ -683,6 +888,9 @@ func (f *fakeModel) next(_ context.Context, chat bool, msgs []anthropic.MessageP
 	switch {
 	case len(msgs) == 1 && strings.Contains(strings.ToLower(first), "ask"):
 		content = fmt.Sprintf(`[{"type":"text","text":"One question first."},{"type":"tool_use","id":"ask%d","name":"ask_user","input":{"question":"Blue or green?","options":["Blue","Green"]}}]`, f.n)
+	case len(msgs) == 1 && strings.Contains(strings.ToLower(first), "sleep"):
+		// A long command, for testing Stop and resume.
+		content = fmt.Sprintf(`[{"type":"tool_use","id":"s%d","name":"bash","input":{"command":"sleep 59.71 & sleep 59.71"}}]`, f.n)
 	case !hasWrite(msgs):
 		body := "Work for " + ticket
 		if asked {
