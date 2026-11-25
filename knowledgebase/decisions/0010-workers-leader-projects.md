@@ -142,6 +142,12 @@ SDK models projects, tickets or decisions, so that is our own state.
   showed the thinking dots forever. Both are fixed: an error about
   nothing while a chat waits now answers that chat. A worker on a ticket
   keeps its program until the ticket is done.
+- **A worker's state reads as what it does.** Beside its dot: "chat
+  only" (it answers messages, takes no tickets; was "off", which read as
+  the worker being off), "waiting for tickets", "working on T-3" or
+  "answering you". The dot is hollow for chat only, green while waiting,
+  purple and blinking while it works on a ticket or a message, amber
+  while starting, red on an error; hovering it says what that means.
 - **A worker page redraws without flashing.** The log is rebuilt on
   every change; the lines already on screen are marked `still` so they
   do not replay their entrance, and only new ones fade in. Sending a

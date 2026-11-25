@@ -32,16 +32,35 @@ let workerTimer = 0;
 let wkChosen = "";       // a project picked while the worker is off, kept until a mode is set
 
 // wState is a worker's state in words, without a project to compare to.
+// wState is the short label beside a worker's dot. "off" read as if the
+// worker itself were off; it only means it takes no tickets, and it still
+// answers messages, so it says "chat only".
 function wState(w) {
   if (w.state !== "ready") return w.state;
-  if (w.mode === "off") return "off";
-  return w.ticket ? "working on " + w.ticket : "waiting for a ready ticket";
+  if (w.chat) return "answering you";
+  if (w.ticket) return "working on " + w.ticket;
+  return w.mode === "off" ? "chat only" : "waiting for tickets";
 }
 
+// wHelp is the dot's tooltip: what the state means and what to do.
+function wHelp(w) {
+  if (w.error) return w.error;
+  if (w.state === "error") return "Something went wrong setting it up. Remove it and add it again.";
+  if (w.state !== "ready") return "Its Sprite is starting. This takes about a minute.";
+  if (w.chat) return "It is working on your message.";
+  if (w.ticket) return "It is working on ticket " + w.ticket + ".";
+  return w.mode === "off"
+    ? "It answers your messages but takes no tickets. Turn tickets on with the gear."
+    : "It takes the next ready ticket from its project as soon as there is one.";
+}
+
+// wClass colours the dot: purple and blinking while it works (a ticket or
+// your message), green while it waits for tickets, hollow when chat only,
+// amber while starting, red on an error.
 function wClass(w) {
   if (w.state === "error") return "error";
   if (w.state !== "ready") return "setting";
-  if (w.ticket) return "busy";
+  if (w.ticket || w.chat) return "busy";
   return w.mode === "off" ? "off" : "idle";
 }
 
@@ -80,8 +99,8 @@ function workerRow(w, nested) {
   const row = make("div", "conv worker-item" + (nested ? " sub" : "") + (w.name === workerName ? " active" : ""));
   const a = make("a");
   a.href = "#/w/" + w.name;
-  a.title = `Worker ${w.slot}: ${wState(w)}`;
-  a.append(make("span", "wdot " + wClass(w)), make("span", "wname", "Worker " + w.slot), make("span", "wsub", w.chat ? "answering you" : wState(w)));
+  a.title = `Worker ${w.slot}: ${wHelp(w)}`;
+  a.append(make("span", "wdot " + wClass(w)), make("span", "wname", "Worker " + w.slot), make("span", "wsub", wState(w)));
   a.addEventListener("click", (e) => { e.preventDefault(); openWorker(w.name); });
   row.append(a);
   return row;
@@ -182,8 +201,8 @@ function renderWorker(pg) {
   el.title.textContent = "Worker " + w.slot;
   document.title = el.title.textContent + " · Sprite Agent";
   renderPlaceholder();
-  wk.state.replaceChildren(make("span", "wdot " + wClass(w)), make("span", "", w.chat ? "answering you" : wState(w)));
-  wk.state.title = w.error || wState(w);
+  wk.state.replaceChildren(make("span", "wdot " + wClass(w)), make("span", "", wState(w)));
+  wk.state.title = wHelp(w);
   if (w.error) wk.state.append(make("span", "werr", w.error));
 
   // The project choice and the mode. A worker works one project at a time.
