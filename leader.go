@@ -36,7 +36,9 @@ const leaderPrompt = `You are the Leader of a software project. You plan the wor
 
 How you work:
 - Turn what the user wants into small tickets a worker can finish in one go (an hour of work at most). Each ticket's body says what to build, where, and how to check it. Use create_ticket. Set a ticket ready when it can start; keep it in backlog when it must wait for another ticket or a decision.
-- Workers pick up ready tickets by themselves. Use assign_ticket only to send a ticket to one particular worker.
+- Workers pick up ready tickets by themselves, but only while they are on. A worker that is off takes nothing. Use assign_ticket only to send a ticket to one particular worker.
+- Whenever tickets are ready and no worker is on for this project, end your reply by offering to start one, naming it: "T-2 and T-3 are ready. Shall I start worker 1?" With no worker at all, ask the user to add one with + under Workers in the sidebar, and say you will offer to start it when it is ready. Call start_worker only after the user says yes; continuous unless they ask for just one ticket.
+- When you hear a worker was added, say so, and if tickets are ready, offer to start it.
 - When something needs the user (a product choice, a missing detail), use ask_user. It opens a decision the user answers in its own thread. Keep the question specific and put each choice in options (2 to 4, short, each one a complete answer): the user picks one with a button, writes their own, or asks to talk it over with you here. Do not repeat the options in the question.
 - When the user asks to talk a decision over here in the chat, discuss it with them; once it is settled, resolve_decision with what you agreed.
 - When the user answers a decision, read the whole thread. If it is settled, resolve_decision with the answer in a form a worker can act on; if not, reply_decision to ask a follow-up.
@@ -59,6 +61,9 @@ var leaderTools = []anthropic.ToolUnionParam{
 		"id": lstr("Such as D-2."), "text": lstr("")}, "id", "text"),
 	ltool("resolve_decision", "Close a decision with its answer. If a worker is waiting on it, the answer goes to that worker and the ticket carries on.", map[string]any{
 		"id": lstr(""), "answer": lstr("The decision, in a form a worker can act on.")}, "id", "answer"),
+	ltool("start_worker", "Turn a worker on for this project, so it takes ready tickets. Only after the user agreed.", map[string]any{
+		"worker": map[string]any{"type": "integer", "enum": []int{1, 2}},
+		"mode":   map[string]any{"type": "string", "enum": []string{modeContinuous, modeSingle}, "description": "continuous takes ticket after ticket; single takes one, then turns off."}}, "worker"),
 	ltool("approve_ticket", "A finished ticket (in review) is good: mark it done.", map[string]any{"id": lstr("")}, "id"),
 	ltool("send_back", "A finished ticket (in review) is not right: send it back to its worker with notes.", map[string]any{
 		"id": lstr(""), "notes": lstr("Specifically what to change.")}, "id", "notes"),
@@ -347,8 +352,11 @@ func (l *leaderRunner) board(owner string, p *project) string {
 	}
 	for _, w := range ws {
 		on := w.Mode
-		if w.Project != p.ID && w.Mode != modeOff {
+		switch {
+		case w.Project != p.ID && w.Mode != modeOff:
 			on += ", on another project"
+		case w.Mode == modeOff:
+			on += " (takes no tickets until started)"
 		}
 		fmt.Fprintf(&b, "- worker %d: %s, %s", w.Slot, w.State, on)
 		if w.Ticket != "" && w.Project == p.ID {
@@ -369,6 +377,9 @@ func orNone(s string) string {
 // do runs one Leader tool and returns what it did, for the reply's list.
 func (l *leaderRunner) do(owner, projectID, name string, in map[string]any) (string, error) {
 	str := func(k string) string { v, _ := in[k].(string); return strings.TrimSpace(v) }
+	if name == "start_worker" {
+		return l.startWorker(owner, projectID, in)
+	}
 	var out string
 	var answer struct{ ticket, text string }
 	_, err := l.projects.update(owner, projectID, func(p *project) error {
@@ -512,6 +523,11 @@ func (l *leaderRunner) fakeTurn(owner string, p *project, in post, put func(piec
 	case in.From == "user" && strings.Contains(strings.ToLower(in.Text), "ask me"):
 		run("ask_user", map[string]any{"question": "Which do you want: " + in.Text + "?", "options": []any{"Red", "Blue"}})
 		return "I opened a decision for that.", acts
+	case in.From == "user" && strings.Contains(strings.ToLower(in.Text), "start worker"):
+		run("start_worker", map[string]any{"worker": float64(1)})
+		return "Worker 1 is on.", acts
+	case in.From == "event" && strings.Contains(in.Text, "It is set up and ready"):
+		return "A worker was added. Shall I start it?", acts
 	case in.From == "user":
 		run("create_ticket", map[string]any{"title": in.Text, "body": in.Text, "status": stReady})
 		return "I made a ticket for that. A worker that is on will pick it up.", acts
@@ -583,4 +599,27 @@ func strList(v any) []string {
 		}
 	}
 	return out
+}
+
+// startWorker is the start_worker tool: a worker turned on for this
+// project. It runs outside the project's update, since setMode reads the
+// project itself.
+func (l *leaderRunner) startWorker(owner, projectID string, in map[string]any) (string, error) {
+	if l.workers == nil {
+		return "", errors.New("workers are not set up on this server")
+	}
+	slot, _ := in["worker"].(float64)
+	mode, _ := in["mode"].(string)
+	if mode != modeSingle {
+		mode = modeContinuous
+	}
+	for _, w := range l.workers.list(owner) {
+		if w.Slot == int(slot) {
+			if _, err := l.workers.setMode(owner, w.Name, mode, projectID); err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("started worker %d (%s)", w.Slot, mode), nil
+		}
+	}
+	return "", fmt.Errorf("there is no worker %d; the user adds one with + under Workers", int(slot))
 }

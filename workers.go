@@ -142,8 +142,15 @@ func (d *drivers) nudge() {
 }
 
 // add creates a worker in the first free slot and sets it up in the
-// background; the page shows "setting up" until it is ready.
-func (d *drivers) add(owner string) (*workerRec, error) {
+// background; the page shows "setting up" until it is ready. Made from an
+// open project (projectID), it joins that project, off: it takes no
+// tickets until the user or the Leader starts it.
+func (d *drivers) add(owner, projectID string) (*workerRec, error) {
+	if projectID != "" {
+		if _, err := d.projects.get(owner, projectID); err != nil {
+			return nil, err
+		}
+	}
 	var w *workerRec
 	_, err := d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
 		if len(ws) >= maxWorkers {
@@ -155,7 +162,7 @@ func (d *drivers) add(owner string) (*workerRec, error) {
 				slot = 2
 			}
 		}
-		w = &workerRec{Name: fmt.Sprintf("worker-%s-%d", owner, slot), Slot: slot, Mode: modeOff, State: wSettingUp, Created: time.Now().UTC()}
+		w = &workerRec{Name: fmt.Sprintf("worker-%s-%d", owner, slot), Slot: slot, Mode: modeOff, Project: projectID, State: wSettingUp, Created: time.Now().UTC()}
 		return append(ws, w), nil
 	})
 	if err != nil {
@@ -185,6 +192,47 @@ func (d *drivers) setup(owner, name string) {
 		log.Printf("workers: setting up %s: %v", name, err)
 	}
 	d.nudge()
+	d.added(owner, name, err)
+}
+
+// added tells the Leader a new worker is ready (or failed to set up), so it
+// can offer to start it: the worker's project, or, for a worker made
+// outside any project, each project with tickets ready.
+func (d *drivers) added(owner, name string, err error) {
+	if d.leader == nil {
+		return
+	}
+	var w *workerRec
+	for _, x := range d.list(owner) {
+		if x.Name == name {
+			w = x
+		}
+	}
+	if w == nil {
+		return
+	}
+	var tell string
+	if err != nil {
+		tell = fmt.Sprintf("The user added worker %d, but it failed to set up: %v. Tell the user; they can remove it and add another.", w.Slot, err)
+	} else {
+		tell = fmt.Sprintf("The user added worker %d. It is set up and ready, but off: it takes no tickets until it is started.", w.Slot)
+		if w.Project == "" {
+			tell += " It is not on any project yet."
+		}
+	}
+	var ids []string
+	if w.Project != "" {
+		ids = []string{w.Project}
+	} else if ps, err := d.projects.list(owner); err == nil {
+		for _, p := range ps {
+			if p.Counts[stReady] > 0 {
+				ids = append(ids, p.ID)
+			}
+		}
+	}
+	for _, id := range ids {
+		go d.leader.event(owner, id, tell)
+	}
 }
 
 func (d *drivers) install(ctx context.Context, name string) error {

@@ -70,10 +70,20 @@ SDK models projects, tickets or decisions, so that is our own state.
 
 - **As built, the Leader's tools** are `create_ticket`, `update_ticket`,
   `assign_ticket`, `ask_user`, `reply_decision`, `resolve_decision`,
-  `approve_ticket` and `send_back`, and nothing else. Its instructions carry
+  `start_worker`, `approve_ticket` and `send_back`, and nothing else. Its instructions carry
   the board (tickets, open decisions, workers), rebuilt every round. A
   ticket sent back goes to any free worker, with the review notes: each
   ticket starts from a fresh clone, so no worker has an advantage.
+- **Workers start only on the user's word.** A worker is made off, so
+  nothing spends usage until the user wants it to. The Leader's
+  instructions say to end a reply with an offer to start a named worker
+  whenever tickets are ready and none is on (or to ask for one to be
+  added), and to call `start_worker` (continuous by default, single on
+  request) only after a yes. It runs outside the project's update because
+  `setMode` reads the project itself. When a worker's setup finishes
+  (`drivers.added`), its project's Leader gets an Update, or each project
+  with ready tickets for a worker on none; a failed setup is reported the
+  same way.
 - **Both `ask_user` tools take `options`** (2 to 4 short, complete
   answers; up to 6 kept, deduplicated), stored on the decision and shown
   as buttons beside an Other box and a "Chat with the Leader about this"

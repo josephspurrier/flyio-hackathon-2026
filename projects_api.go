@@ -349,7 +349,9 @@ func (a *app) addWorker(w http.ResponseWriter, r *http.Request, user string) {
 	if !a.needWorkers(w) {
 		return
 	}
-	x, err := a.workers.add(userHash(user))
+	var in struct{ Project string }
+	readJSON(r, &in) // an empty body is a worker on no project
+	x, err := a.workers.add(userHash(user), in.Project)
 	if err != nil {
 		httpErr(w, err)
 		return

@@ -118,7 +118,8 @@ function workerRow(w, nested) {
 wk.add.addEventListener("click", async () => {
   wk.add.disabled = true;
   try {
-    const w = await post("/api/workers", {});
+    // From an open project, the worker joins it (off until started).
+    const w = await post("/api/workers", projectId ? { project: projectId } : {});
     await loadWorkers();
     openWorker(w.name);
   } catch (e) { alert(e.message); }

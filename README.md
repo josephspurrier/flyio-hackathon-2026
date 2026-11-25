@@ -47,6 +47,11 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   pushes from a chat only when you ask. A worker that needs you asks
   a decision (the badge counts them); the Leader reviews finished work and
   approves it or sends it back.
+- **The Leader offers to start workers.** When tickets are ready and no
+  worker is on, the Leader ends its reply with "Shall I start worker 1?"
+  (or asks you to add one); say yes and it turns the worker on
+  (`start_worker`). A worker added from an open project joins it, off,
+  and the Leader is told when it is ready.
 - **Decisions with choices.** A question from the Leader or a worker
   comes with its options as buttons (A, B, ...): one click answers. Other
   takes a written answer, and "Chat with the Leader about this" opens the

@@ -344,6 +344,20 @@ try {
 } catch (e) { fail(e.message); }
 pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
 
+// The Leader hears when a worker is added, and starts one when asked.
+console.log("the Leader and workers");
+{
+  const pr = await call(`/api/projects/${proj.id}`).then((r) => r.json());
+  const told = pr.leader.some((x) => x.from === "event" && x.text.includes("set up and ready"));
+  const offered = pr.leader.some((x) => x.from === "leader" && x.text.includes("Shall I start it"));
+  told && offered ? pass("a new worker is announced to the Leader, which offers to start it") : fail("leader posts: " + JSON.stringify(pr.leader.map((x) => x.from + ": " + x.text.slice(0, 60))));
+  await call(`/api/projects/${proj.id}/leader`, { method: "POST", headers: json, body: JSON.stringify({ text: "Yes, start worker 1" }) });
+  const ws = await call("/api/workers").then((r) => r.json());
+  const w1 = ws.find((w) => w.name === wkr.name);
+  w1?.mode === "continuous" && w1.project === proj.id ? pass("start_worker turns the worker on for the project") : fail("worker after start: " + JSON.stringify(w1));
+  await call("/api/workers/" + wkr.name, { method: "POST", headers: json, body: JSON.stringify({ mode: "off", project: proj.id }) });
+}
+
 // Markdown in replies: the block and inline forms Claude writes.
 console.log("markdown");
 const SAMPLE = "Intro with **bold**, *it*, `code` and [a link](https://example.com).\n\n- **Ready:** one\n- two\n  - nested\n1. first\n2. second\n\n## Head\n\n```\ngo run .\n```\n> quoted";
