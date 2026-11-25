@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -243,5 +245,56 @@ func TestWorkersEndToEnd(t *testing.T) {
 	}
 	if h := d.history(owner, w2.Name); len(h) != 0 {
 		t.Fatalf("history kept after remove: %d", len(h))
+	}
+}
+
+// A worker made before a deploy gets the hub's current program before its
+// next message, and an error about no ticket or chat (an old program
+// rejecting a message) ends the chat waiting on it instead of leaving the
+// page waiting forever.
+func TestWorkerRefreshAndOrphanError(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config{Fake: true, DataDir: dir}
+	projects := newProjectStore(dir)
+	d := newDrivers(cfg, projects, nil)
+	ls := d.api.(*localSprites)
+	owner := "0123456789abcdef"
+	w := &workerRec{Name: "w1", Slot: 1, Mode: modeOff, State: wReady, Chat: "c-1", Bin: "old"}
+	d.save(owner, []*workerRec{w})
+	ctx := context.Background()
+	ls.create(ctx, "w1")
+
+	ls.write(ctx, "w1", wOutbox, []byte(`{"kind":"error","text":"bad inbox file x.json: not a ticket"}`+"\n"), "0600")
+	if err := d.follow(ctx, owner, w); err != nil {
+		t.Fatal(err)
+	}
+	if c := d.list(owner)[0].Chat; c != "" {
+		t.Fatalf("the chat still waits: %q", c)
+	}
+	h := d.history(owner, "w1")
+	if len(h) != 1 || h[0].Kind != "error" || h[0].Chat != "c-1" {
+		t.Fatalf("history %+v", h)
+	}
+
+	bin := filepath.Join(dir, "worker-new")
+	os.WriteFile(bin, []byte("program v2"), 0o755)
+	d.cfg.BinFile = bin
+	w = d.list(owner)[0]
+	if err := d.refresh(ctx, owner, w); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(ls.file("w1", wBin)); string(b) != "program v2" {
+		t.Fatalf("program not updated: %q", b)
+	}
+	if got := d.list(owner)[0].Bin; got != d.binVersion() || got == "" {
+		t.Fatalf("bin %q, want %q", got, d.binVersion())
+	}
+	// A worker on a ticket keeps its program until the ticket is done.
+	w = d.list(owner)[0]
+	w.Bin, w.Ticket = "old", "T-1"
+	os.WriteFile(bin, []byte("program v3"), 0o755)
+	d.refresh(ctx, owner, w)
+	if b, _ := os.ReadFile(ls.file("w1", wBin)); string(b) != "program v2" {
+		t.Fatalf("updated mid-ticket: %q", b)
 	}
 }

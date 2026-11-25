@@ -40,9 +40,6 @@ Each item names its first concrete step.
 - [ ] **Live log follow** if the 2 s poll feels slow on the board:
   `services/worker/logs?duration=30s` in a loop, the outbox poll kept for
   catch-up.
-- [ ] **Refresh a worker's binary** after a deploy without removing it:
-  re-run the upload and restart the service from `setMode` when the hub's
-  binary is newer.
 
 ## Backup (Tigris mirror)
 

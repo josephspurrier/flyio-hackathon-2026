@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,7 +44,8 @@ type workerRec struct {
 	Chat    string    `json:"chat,omitempty"`    // a chat message it has not answered yet
 	State   string    `json:"state"`             // setting up, ready, error
 	Error   string    `json:"error,omitempty"`
-	Offset  int64     `json:"offset"` // how much of the outbox is read
+	Offset  int64     `json:"offset"`        // how much of the outbox is read
+	Bin     string    `json:"bin,omitempty"` // binVersion of the program it runs
 	Created time.Time `json:"created"`
 
 	answered string // the chat apply saw answered, during one follow
@@ -165,11 +168,12 @@ func (d *drivers) add(owner string) (*workerRec, error) {
 func (d *drivers) setup(owner, name string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
+	bin := d.binVersion()
 	err := d.install(ctx, name)
 	d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
 		for _, w := range ws {
 			if w.Name == name {
-				w.State, w.Error = wReady, ""
+				w.State, w.Error, w.Bin = wReady, "", bin
 				if err != nil {
 					w.State, w.Error = wError, err.Error()
 				}
@@ -214,6 +218,55 @@ func (d *drivers) install(ctx context.Context, name string) error {
 		return err
 	}
 	return d.api.stop(ctx, name, "worker")
+}
+
+// binVersion names the worker program the hub has now (the start of its
+// SHA-256), "" when there is none (tests, a missing file).
+func (d *drivers) binVersion() string {
+	b, err := os.ReadFile(d.cfg.BinFile)
+	if err != nil || len(b) == 0 {
+		return ""
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:6])
+}
+
+// refresh puts the hub's current worker program on a worker made before a
+// deploy, so it understands what the hub now sends it (a worker made before
+// chat existed rejected every message, and the page waited forever). It
+// runs only between tickets: a worker on one keeps its program until done.
+// The upload replaces the file by rename, so a running program is not hurt;
+// the service restarts to pick it up, and is left running only when the
+// worker is on.
+func (d *drivers) refresh(ctx context.Context, owner string, w *workerRec) error {
+	cur := d.binVersion()
+	if cur == "" || w.Bin == cur || w.Ticket != "" || w.State != wReady {
+		return nil
+	}
+	bin, err := os.ReadFile(d.cfg.BinFile)
+	if err != nil {
+		return err
+	}
+	if err := d.api.upload(ctx, w.Name, wBin, bin, "0755"); err != nil {
+		return fmt.Errorf("update the worker program: %w", err)
+	}
+	d.api.stop(ctx, w.Name, "worker")
+	if w.Mode != modeOff {
+		if err := d.api.start(ctx, w.Name, "worker"); err != nil {
+			return err
+		}
+	}
+	w.Bin = cur
+	_, err = d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+		for _, x := range ws {
+			if x.Name == w.Name {
+				x.Bin = cur
+			}
+		}
+		return ws, nil
+	})
+	log.Printf("workers: %s: updated to program %s", w.Name, cur)
+	return err
 }
 
 // remove destroys the worker's Sprite. A ticket it held goes back to ready.
@@ -351,7 +404,16 @@ func (d *drivers) follow(ctx context.Context, owner string, w *workerRec) error 
 	}
 	for _, line := range bytes.Split(b[:end], []byte("\n")) {
 		var e worker.Event
-		if json.Unmarshal(line, &e) != nil || (e.Ticket == "" && e.Chat == "") {
+		if json.Unmarshal(line, &e) != nil {
+			continue
+		}
+		// An error about no ticket or chat (a message the worker could not
+		// read) while a chat waits is that chat's answer: without this the
+		// page would wait for a reply that never comes.
+		if e.Ticket == "" && e.Chat == "" && e.Kind == "error" && w.Chat != "" {
+			e.Chat = w.Chat
+		}
+		if e.Ticket == "" && e.Chat == "" {
 			continue
 		}
 		d.apply(owner, w, e)
@@ -441,6 +503,9 @@ func (d *drivers) commitLink(c string) string {
 // assign gives an idle worker the next ready ticket in its project: one
 // the Leader assigned to it first, then one assigned to nobody.
 func (d *drivers) assign(ctx context.Context, owner string, w *workerRec) error {
+	if err := d.refresh(ctx, owner, w); err != nil {
+		return err
+	}
 	var msg *worker.Message
 	_, err := d.projects.update(owner, w.Project, func(p *project) error {
 		var pick *ticket
@@ -572,7 +637,10 @@ func (d *drivers) chat(owner, name, text string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	err = d.send(ctx, name, m)
+	err = d.refresh(ctx, owner, &w)
+	if err == nil {
+		err = d.send(ctx, name, m)
+	}
 	if err == nil && w.Mode == modeOff {
 		err = d.api.start(ctx, name, "worker")
 	}

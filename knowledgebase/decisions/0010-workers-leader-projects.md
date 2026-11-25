@@ -129,6 +129,15 @@ SDK models projects, tickets or decisions, so that is our own state.
   Speech goes to `/api/turn?transcribe=1` for the text alone, then to the
   Leader. This replaced a dialog with tabs, which was too cramped for a
   board of six columns.
+- **A worker made before a deploy is brought up to date.** The record
+  keeps the start of the SHA-256 of the program it runs (`bin`); before a
+  chat or a ticket, `refresh` in `workers.go` uploads the hub's program
+  when it differs and restarts the service. Found 2026-11-24: a worker
+  made before chat existed rejected every chat ("bad inbox file") with an
+  error naming no ticket or chat, which the hub skipped, so the page
+  showed the thinking dots forever. Both are fixed: an error about
+  nothing while a chat waits now answers that chat. A worker on a ticket
+  keeps its program until the ticket is done.
 - **The Leader streams like a conversation.** `POST
   /api/projects/{id}/leader?stream=1` answers NDJSON through the same
   pump as `/api/turn` (`app.pump` in `server.go`): text deltas as the

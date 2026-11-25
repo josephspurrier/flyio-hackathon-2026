@@ -123,6 +123,9 @@ func (w *worker) drain(ctx context.Context) {
 		if m.Kind == "chat" {
 			valid = validID("c-", m.Chat)
 		}
+		if err == nil && !valid {
+			err = fmt.Errorf("not a ticket or a chat this worker knows (kind %q)", m.Kind)
+		}
 		if err != nil || !valid {
 			last = Event{Kind: "error", Ticket: m.Ticket, Chat: m.Chat, Text: fmt.Sprintf("bad inbox file %s: %v", filepath.Base(n), err)}
 		} else if last, err = w.handle(ctx, m); err != nil {
