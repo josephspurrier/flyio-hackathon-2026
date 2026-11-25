@@ -91,8 +91,9 @@ type drivers struct {
 	projects *projectStore
 	leader   leader
 	mirror   *mirror
-	mu       sync.Mutex // the worker files
-	logMu    sync.Mutex // the workers' histories (workerlog.go)
+	settings *settingsStore // the owner's own worker prompts; nil is the built-in ones
+	mu       sync.Mutex     // the worker files
+	logMu    sync.Mutex     // the workers' histories (workerlog.go)
 	kick     chan struct{}
 	poll     time.Duration
 }
@@ -154,11 +155,15 @@ func (d *drivers) nudge() {
 // background; the page shows "setting up" until it is ready. Made from an
 // open project (projectID), it joins that project, off: it takes no
 // tickets until the user or the Leader starts it.
+// add makes a worker for a project. A worker belongs to the project it was
+// added from for good: it cannot be moved to another (its folder, chats and
+// tickets are that project's), and deleting the project removes it.
 func (d *drivers) add(owner, projectID string) (*workerRec, error) {
-	if projectID != "" {
-		if _, err := d.projects.get(owner, projectID); err != nil {
-			return nil, err
-		}
+	if projectID == "" {
+		return nil, errors.New("a worker is added from its project")
+	}
+	if _, err := d.projects.get(owner, projectID); err != nil {
+		return nil, err
 	}
 	var w *workerRec
 	_, err := d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
@@ -177,18 +182,22 @@ func (d *drivers) add(owner, projectID string) (*workerRec, error) {
 	if err != nil {
 		return nil, err
 	}
-	go d.setup(owner, w.Name)
+	go d.setup(owner, w.Name, w.Created)
 	return w, nil
 }
 
-func (d *drivers) setup(owner, name string) {
+// setup creates the worker's Sprite. created tells this worker from a newer
+// one in the same slot (same name), added after this one was removed.
+func (d *drivers) setup(owner, name string, created time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	bin := d.binVersion()
 	err := d.install(ctx, name)
+	kept := false
 	d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
 		for _, w := range ws {
-			if w.Name == name {
+			if w.Name == name && w.Created.Equal(created) {
+				kept = true
 				w.State, w.Error, w.Bin = wReady, "", bin
 				if err != nil {
 					w.State, w.Error = wError, err.Error()
@@ -197,6 +206,18 @@ func (d *drivers) setup(owner, name string) {
 		}
 		return ws, nil
 	})
+	// Removed while it was being set up: remove's destroy ran before the
+	// Sprite existed (or while it was half made), so the Sprite created here
+	// would be left running with no worker. Delete it now, unless a newer
+	// worker in the same slot has taken the name.
+	if !kept {
+		if !d.has(owner, name) {
+			if e := d.api.destroy(ctx, name); e != nil {
+				log.Printf("workers: deleting %s, removed while setting up: %v", name, e)
+			}
+		}
+		return
+	}
 	if err != nil {
 		log.Printf("workers: setting up %s: %v", name, err)
 	}
@@ -368,15 +389,21 @@ func (d *drivers) remove(owner, name string) error {
 
 var errNoWorker = errors.New("no such worker")
 
-// setMode turns a worker on (single or continuous) for a project, or off.
+// has is true while owner has a worker called name.
+func (d *drivers) has(owner, name string) bool {
+	for _, w := range d.list(owner) {
+		if w.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// setMode turns a worker on (single or continuous) for its project, or off.
+// projectID, when given, must be the worker's own: workers do not move.
 func (d *drivers) setMode(owner, name, mode, projectID string) (*workerRec, error) {
 	if mode != modeOff && mode != modeSingle && mode != modeContinuous {
 		return nil, errors.New("mode is off, single or continuous")
-	}
-	if mode != modeOff {
-		if _, err := d.projects.get(owner, projectID); err != nil {
-			return nil, err
-		}
 	}
 	var w *workerRec
 	_, err := d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
@@ -391,13 +418,15 @@ func (d *drivers) setMode(owner, name, mode, projectID string) (*workerRec, erro
 		if w.State != wReady {
 			return ws, errors.New("the worker is " + w.State)
 		}
-		if w.Ticket != "" && projectID != "" && projectID != w.Project {
-			return ws, errors.New("it is working on " + w.Ticket + " in another project")
+		if projectID != "" && projectID != w.Project {
+			return ws, fmt.Errorf("worker %d belongs to another project", w.Slot)
+		}
+		if mode != modeOff {
+			if _, err := d.projects.get(owner, w.Project); err != nil {
+				return ws, err
+			}
 		}
 		w.Mode = mode
-		if mode != modeOff {
-			w.Project = projectID
-		}
 		return ws, nil
 	})
 	if err != nil {
@@ -641,7 +670,7 @@ func (d *drivers) assign(ctx context.Context, owner string, w *workerRec) error 
 	if err != nil {
 		return err
 	}
-	if err := d.send(ctx, w.Name, *msg); err != nil {
+	if err := d.send(ctx, owner, w.Name, *msg); err != nil {
 		// Not delivered: put it back for the next tick.
 		d.projects.update(owner, w.Project, func(p *project) error {
 			if t := p.ticket(msg.Ticket); t != nil {
@@ -671,7 +700,14 @@ var errNothing = errors.New("nothing to do")
 
 // send writes one inbox file. Names sort by time, so the worker handles
 // them in the order they were sent.
-func (d *drivers) send(ctx context.Context, name string, m worker.Message) error {
+func (d *drivers) send(ctx context.Context, owner, name string, m worker.Message) error {
+	// The owner's prompt from Settings rides on every message, so an edit
+	// reaches the worker's next model call with no restart.
+	if p := d.settings.get(owner).Prompts; m.Kind == "chat" {
+		m.System = p.WorkerChat
+	} else {
+		m.System = p.Ticket
+	}
 	b, _ := json.Marshal(m)
 	id := m.Ticket
 	if m.Chat != "" {
@@ -702,7 +738,7 @@ func (d *drivers) answer(owner, projectID, ticketID, text string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if err := d.send(ctx, holder, worker.Message{Kind: "answer", Ticket: ticketID, Answer: text}); err != nil {
+	if err := d.send(ctx, owner, holder, worker.Message{Kind: "answer", Ticket: ticketID, Answer: text}); err != nil {
 		return err
 	}
 	d.note(owner, holder, wlogLine{Kind: "answer", Project: projectID, Ticket: ticketID, Text: text})
@@ -777,7 +813,7 @@ func (d *drivers) resume(owner, name, text string) (bool, error) {
 	defer cancel()
 	err = d.refresh(ctx, owner, &w)
 	if err == nil {
-		err = d.send(ctx, name, m)
+		err = d.send(ctx, owner, name, m)
 	}
 	if err == nil {
 		err = d.api.start(ctx, name, "worker")
@@ -960,7 +996,7 @@ func (d *drivers) chat(owner, name, text string) (string, error) {
 	defer cancel()
 	err = d.refresh(ctx, owner, &w)
 	if err == nil {
-		err = d.send(ctx, name, m)
+		err = d.send(ctx, owner, name, m)
 	}
 	if err == nil && w.Mode == modeOff {
 		err = d.api.start(ctx, name, "worker")

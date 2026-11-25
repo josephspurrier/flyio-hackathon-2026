@@ -17,7 +17,7 @@ const el = {
   settings: $("settings"), settingsMenu: $("settings-menu"),
   interrupt: $("interrupt"), showTimings: $("show-timings"),
   speed: $("speed"), speedOut: $("speed-out"), voicePick: $("voice-pick"),
-  memory: $("memory"), openMemory: $("open-memory"), memoryCount: $("memory-count"),
+  openMemory: $("open-memory"), memoryCount: $("memory-count"),
   memoryList: $("memory-list"), memoryEmpty: $("memory-empty"), memoryAdd: $("memory-add"),
   memoryInput: $("memory-input"), memoryError: $("memory-error"),
 };
@@ -885,7 +885,7 @@ el.newChat.addEventListener("click", () => newConversation());
 // ---- memory ----
 
 // memoryChip shows a fact the agent saved or forgot under its reply. A click
-// opens the Memory panel.
+// opens Settings at Memory.
 function memoryChip(text) {
   const m = make("button", "chip memory");
   m.type = "button";
@@ -921,17 +921,10 @@ async function loadMemory() {
   el.memoryEmpty.hidden = ms.length > 0;
 }
 
-function openMemory() {
-  closeDrawer();
-  el.memoryError.hidden = true;
-  loadMemory();
-  el.memory.showModal();
-}
+// Memory is a tab of the Settings page (settings.js).
+function openMemory() { openSettings("memory"); }
 
 el.openMemory.addEventListener("click", openMemory);
-$("memory-close").addEventListener("click", () => el.memory.close());
-// A click on the backdrop (outside the panel) closes it.
-el.memory.addEventListener("click", (e) => { if (e.target === el.memory) el.memory.close(); });
 el.memoryAdd.addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = el.memoryInput.value.trim();
@@ -958,11 +951,15 @@ async function init() {
   updateSend();
   try {
     const me = await (await api("/api/me")).json();
-    el.who.textContent = me.name;
-    el.avatar.textContent = (me.name || "?").slice(0, 1);
+    // The sign-in name until Settings answers with the display name.
+    if (!el.who.textContent) {
+      el.who.textContent = me.name;
+      el.avatar.textContent = (me.name || "?").slice(0, 1);
+    }
     initSpeed(me.speed);
     initVoices(me.voices, me.voice);
   } catch (_) {}
+  loadSettings();
   await loadList();
   loadMemory();
   route();
@@ -979,6 +976,7 @@ function route() {
   if (location.hash === "#/p/new") newProject();
   else if (openProjectFromHash()) {}
   else if (openWorkerFromHash()) {}
+  else if (openSettingsFromHash()) {}
   else if (m && conversations.some((c) => c.id === m[1])) openConversation(m[1]);
   else if (convId || projectId || view) newConversation(true);
   else showEmpty(true);

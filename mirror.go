@@ -54,12 +54,12 @@ type remote interface {
 	list(ctx context.Context, prefix string) (map[string]int64, error) // key: size
 }
 
-// mirrored is what goes to the bucket: conversations, memory, projects
-// and the worker list (ADR 0010), nothing else. Not session.key (a restored Sprite logging everyone in again is
+// mirrored is what goes to the bucket: conversations, memory, settings,
+// projects and the worker list (ADR 0010), nothing else. Not session.key (a restored Sprite logging everyone in again is
 // cheaper than a signing key in a second place), not the TLS files, not
 // half-written .tmp files. It also keeps a key read back from the bucket
 // from naming any other path.
-var mirrored = regexp.MustCompile(`^((conversations|projects)/[0-9a-f]{16}/[0-9a-f]{16}|(memory|workers)/[0-9a-f]{16})\.json$`)
+var mirrored = regexp.MustCompile(`^((conversations|projects)/[0-9a-f]{16}/[0-9a-f]{16}|(memory|settings|workers)/[0-9a-f]{16})\.json$`)
 
 // syncDelay batches writes: a turn writes its conversation once, but a
 // memory save in the same turn and a quick next turn land in one upload.
@@ -245,7 +245,7 @@ func (m *mirror) restore(ctx context.Context) error {
 		return nil
 	}
 	have := map[string]int64{}
-	for _, p := range []string{"conversations/", "memory/", "projects/", "workers/"} {
+	for _, p := range []string{"conversations/", "memory/", "settings/", "projects/", "workers/"} {
 		got, err := m.r.list(ctx, p)
 		if err != nil {
 			return fmt.Errorf("list %s: %w", p, err)

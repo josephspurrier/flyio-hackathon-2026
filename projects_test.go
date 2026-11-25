@@ -87,14 +87,17 @@ func TestWorkersEndToEnd(t *testing.T) {
 
 	owner := userHash("judge")
 	p, _ := projects.create(owner, "Demo", "")
-	w, err := d.add(owner, "")
+	if _, err := d.add(owner, ""); err == nil {
+		t.Fatal("a worker with no project was allowed")
+	}
+	w, err := d.add(owner, p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.add(owner, ""); err != nil {
+	if _, err := d.add(owner, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.add(owner, ""); err == nil {
+	if _, err := d.add(owner, p.ID); err == nil {
 		t.Fatal("a third worker was allowed")
 	}
 	for end := time.Now().Add(10 * time.Second); d.list(owner)[0].State != wReady && time.Now().Before(end); {

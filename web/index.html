@@ -10,6 +10,7 @@
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/style.css">
+<script src="/theme.js"></script>
 <!-- Silero VAD in the browser. Versions are pinned: the VAD bundle loads its
      model, worklet and the onnxruntime wasm from these same paths. -->
 <!-- First and not deferred, so it hears errors from every script below. -->
@@ -61,13 +62,12 @@
     <div class="side-head"><button type="button" class="side-fold" data-fold="projects" aria-expanded="true" aria-controls="projects-list">Projects<svg><use href="#i-chevron"/></svg></button><span id="projects-count" class="count alert"></span>
       <button id="new-project" class="icon-btn" title="New project" aria-label="New project"><svg><use href="#i-plus"/></svg></button></div>
     <nav id="projects-list" class="projects-list" aria-label="Projects"></nav>
-    <div id="workers-head" class="side-head"><button type="button" class="side-fold" data-fold="workers" aria-expanded="true" aria-controls="workers-list">Workers<svg><use href="#i-chevron"/></svg></button>
-      <button id="new-worker" class="icon-btn" title="Add a worker (starts a Sprite, about a minute)" aria-label="Add a worker"><svg><use href="#i-plus"/></svg></button></div>
-    <nav id="workers-list" class="workers-list" aria-label="Workers without a project"></nav>
   </div>
   <div class="account">
-    <span class="avatar" id="avatar" aria-hidden="true"></span>
-    <span class="who" id="who"></span>
+    <a href="#/settings/profile" class="account-me" id="open-settings" title="Settings">
+      <span class="avatar" id="avatar" aria-hidden="true"></span>
+      <span class="who" id="who"></span>
+    </a>
     <form method="post" action="/logout">
       <button class="icon-btn" type="submit" title="Sign out" aria-label="Sign out"><svg><use href="#i-logout"/></svg></button>
     </form>
@@ -85,17 +85,18 @@
       <a href="#" data-view="board">Board</a>
       <a href="#" data-view="decisions">Decisions<span class="count alert"></span></a>
     </nav>
+    <nav id="settings-nav" class="seg" aria-label="Settings sections" hidden>
+      <a href="#/settings/profile" data-tab="profile">Profile</a>
+      <a href="#/settings/appearance" data-tab="appearance">Appearance</a>
+      <a href="#/settings/prompts" data-tab="prompts">Prompts</a>
+      <a href="#/settings/memory" data-tab="memory">Memory<span id="memory-count-tab" class="count"></span></a>
+    </nav>
     <button type="button" class="icon-btn" id="project-edit" title="Edit the name and description" aria-label="Edit the project" hidden><svg><use href="#i-edit"/></svg></button>
     <button type="button" class="icon-btn" id="project-delete" title="Delete this project" aria-label="Delete this project" hidden><svg><use href="#i-trash"/></svg></button>
     <span id="worker-state" class="wstate" hidden></span>
     <div id="worker-menu-anchor" class="menu-anchor" hidden>
       <button type="button" id="worker-settings" class="icon-btn" title="Worker settings" aria-label="Worker settings" aria-haspopup="true" aria-expanded="false"><svg><use href="#i-settings"/></svg></button>
       <div id="worker-menu" class="popover down" hidden>
-        <div class="field">
-          <label for="worker-project"><strong>Project</strong></label>
-          <select id="worker-project"></select>
-          <small>The project it takes ready tickets from, and where its chats look.</small>
-        </div>
         <div class="field">
           <label for="worker-mode"><strong>Tickets</strong></label>
           <select id="worker-mode">
@@ -142,7 +143,60 @@
       <button type="submit" class="btn primary">Create</button>
     </form>
     <div id="project-board" hidden></div>
+    <div id="decisions-bar" class="decisions-bar" hidden>
+      <input type="search" id="decisions-search" class="search" placeholder="Search decisions" aria-label="Search decisions" autocomplete="off">
+      <span id="decisions-count" class="board-count"></span>
+    </div>
     <div id="project-decisions" class="decisions" hidden></div>
+  </main>
+
+  <main id="settings-page" class="scroll page settings" hidden>
+    <p id="settings-error" class="page-error" hidden></p>
+    <section id="st-profile" class="st-tab" hidden>
+      <div class="st-field">
+        <label for="st-name"><strong>Display name</strong></label>
+        <input id="st-name" maxlength="60" autocomplete="off">
+        <small>Shown in the sidebar. Conversations call you by it. Empty is your sign-in name.</small>
+      </div>
+      <div class="st-field">
+        <label for="st-tz"><strong>Time zone</strong></label>
+        <select id="st-tz"></select>
+        <small>Conversations use it for the time and date, and web searches for where you are.</small>
+      </div>
+      <p class="st-saved" aria-live="polite"></p>
+    </section>
+    <section id="st-appearance" class="st-tab" hidden>
+      <div class="st-field">
+        <strong id="st-theme-label">Theme</strong>
+        <div class="seg st-theme" role="radiogroup" aria-labelledby="st-theme-label">
+          <button type="button" role="radio" data-theme="">System</button>
+          <button type="button" role="radio" data-theme="light">Light</button>
+          <button type="button" role="radio" data-theme="dark">Dark</button>
+        </div>
+        <small>System follows this device's light or dark setting.</small>
+      </div>
+      <div class="st-field">
+        <strong id="st-accent-label">Color</strong>
+        <div class="swatches" id="st-swatches" role="radiogroup" aria-labelledby="st-accent-label"></div>
+        <small>Buttons, switches, links and the busy dots. Saved to your account, so every device you sign in on gets it.</small>
+      </div>
+      <p class="st-saved" aria-live="polite"></p>
+    </section>
+    <section id="st-prompts" class="st-tab" hidden>
+      <p class="hint">The system prompt is the standing instruction each model gets before anything you say. Edit one to change how it behaves; Reset puts the built-in one back. A prompt you have not changed follows the built-in one as it improves.</p>
+      <div id="st-prompt-list"></div>
+    </section>
+    <section id="st-memory" class="st-tab" hidden>
+      <p class="hint">What I remember about you across conversations. I save things when you tell me about yourself or ask me to remember them, and forget them when you ask. Only you see this list.</p>
+      <form id="memory-add" class="memory-add">
+        <input id="memory-input" maxlength="200" placeholder="Add something to remember" aria-label="Add a memory" autocomplete="off">
+        <button type="submit" class="btn">Add</button>
+      </form>
+      <p id="memory-error" class="memory-error" hidden></p>
+      <ul id="memory-list" class="memory-list"></ul>
+      <p id="memory-empty" class="memory-empty" hidden>Nothing yet. Try saying "Remember that I live in Denver."</p>
+      <p><button type="button" id="memory-clear" class="btn danger">Forget everything</button></p>
+    </section>
   </main>
 
   <footer id="composer-wrap" class="composer-wrap">
@@ -191,21 +245,6 @@
   </footer>
 </div>
 
-<dialog id="memory" class="sheet" aria-labelledby="memory-title">
-  <header>
-    <h2 id="memory-title">Memory</h2>
-    <button type="button" class="icon-btn" id="memory-close" aria-label="Close"><svg><use href="#i-close"/></svg></button>
-  </header>
-  <p class="hint">What I remember about you across conversations. I save things when you tell me about yourself or ask me to remember them, and forget them when you ask. Only you see this list.</p>
-  <form id="memory-add" class="memory-add">
-    <input id="memory-input" maxlength="200" placeholder="Add something to remember" aria-label="Add a memory" autocomplete="off">
-    <button type="submit" class="btn">Add</button>
-  </form>
-  <p id="memory-error" class="memory-error" hidden></p>
-  <ul id="memory-list" class="memory-list"></ul>
-  <p id="memory-empty" class="memory-empty" hidden>Nothing yet. Try saying "Remember that I live in Denver."</p>
-  <footer><button type="button" id="memory-clear" class="btn danger">Forget everything</button></footer>
-</dialog>
 
 
 <dialog id="step" class="sheet" aria-labelledby="step-title">
@@ -240,5 +279,6 @@
 <script src="/projects.js" defer></script>
 <script src="/workers.js" defer></script>
 <script src="/slash.js" defer></script>
+<script src="/settings.js" defer></script>
 </body>
 </html>

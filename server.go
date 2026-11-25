@@ -29,6 +29,8 @@ type app struct {
 	brain brain
 	store *store
 	mem   *memories
+	// settings are each user's Settings page (settings.go).
+	settings *settingsStore
 
 	projects *projectStore
 	leader   leader
@@ -60,6 +62,9 @@ func (a *app) routes() http.Handler {
 	mux.Handle("GET /errors.js", a.page(static, "errors.js"))
 	mux.Handle("GET /workers.js", a.page(static, "workers.js"))
 	mux.Handle("GET /slash.js", a.page(static, "slash.js"))
+	mux.Handle("GET /settings.js", a.page(static, "settings.js"))
+	// Public: the sign-in page applies the saved theme too.
+	mux.Handle("GET /theme.js", http.FileServerFS(static))
 	// no-store like the scripts beside it: a browser holding an old
 	// stylesheet against new markup draws the new parts wrongly.
 	mux.Handle("GET /style.css", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,6 +72,8 @@ func (a *app) routes() http.Handler {
 		http.ServeFileFS(w, r, static, "style.css")
 	}))
 	mux.Handle("GET /api/me", a.api(a.me))
+	mux.Handle("GET /api/settings", a.api(a.getSettings))
+	mux.Handle("POST /api/settings", a.api(a.saveSettings))
 	mux.Handle("POST /api/clienterror", a.api(a.clientError))
 	mux.Handle("GET /api/conversations", a.api(a.listConversations))
 	mux.Handle("GET /api/conversations/{id}", a.api(a.getConversation))
@@ -432,7 +439,12 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 	}
 	replied := make(chan replyResult, 1)
 	go func() {
-		text, err := a.brain.Reply(ctx, history, r.Header.Get("X-Timezone"), memoryTools{user, a.mem}, deltas)
+		set := a.settings.get(userHash(user))
+		you := prefs{TZ: set.Timezone, Name: set.Name, Prompt: set.Prompts.Chat}
+		if you.TZ == "" {
+			you.TZ = r.Header.Get("X-Timezone")
+		}
+		text, err := a.brain.Reply(ctx, history, you, memoryTools{user, a.mem}, deltas)
 		replied <- replyResult{text, err}
 	}()
 	notes := a.pump(ctx, user, vc, speak, deltas, send, func(k string) { timings[k] = ms(time.Now()) })

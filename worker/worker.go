@@ -45,6 +45,10 @@ type Message struct {
 	// Brief is the project's description as it is now; the user can edit
 	// it, so every ticket and chat carries the current one.
 	Brief string `json:"brief,omitempty"`
+	// System is the owner's own system prompt from the hub's Settings page
+	// (TicketPrompt or ChatPrompt replaced); empty is the built-in one.
+	// Every message carries it, so an edit reaches the next model call.
+	System string `json:"system,omitempty"`
 }
 
 // Event is one line of the outbox.
@@ -345,6 +349,8 @@ func (w *worker) resume(ctx context.Context, m Message, repo string, st state) (
 	if m.Brief != "" {
 		st.Msg.Brief = m.Brief
 	}
+	// The prompt as it is now: it may have been edited since the stop.
+	st.Msg.System = m.System
 	msgs := append(st.Messages, anthropic.NewUserMessage(res...))
 	return w.loop(ctx, st.Msg, repo, msgs)
 }
@@ -408,7 +414,7 @@ func ticketPrompt(m Message) string {
 	return b.String()
 }
 
-const systemPrompt = `You are a software engineer working one ticket on a Linux machine of your own. You have a clone of a git repository and the tools to read, write and edit files and run commands.
+const TicketPrompt = `You are a software engineer working one ticket on a Linux machine of your own. You have a clone of a git repository and the tools to read, write and edit files and run commands.
 
 Do the ticket completely, then call finish with a short summary of what you did and how to try it. Commit nothing yourself: finish commits and pushes your changes.
 
@@ -451,7 +457,7 @@ const maxRounds = 60
 func (w *worker) loop(ctx context.Context, m Message, repo string, msgs []anthropic.MessageParam) (Event, error) {
 	var spent int64
 	for round := 0; round < maxRounds; round++ {
-		msg, err := w.model.next(ctx, false, msgs)
+		msg, err := w.model.next(ctx, false, m.System, msgs)
 		if err != nil {
 			if ctx.Err() != nil {
 				// Stopped while the model thought: msgs ends on the user's
@@ -622,7 +628,7 @@ func clip(t string, n int) string {
 // message at a time, and cutting into a ticket's tool loop could leave its
 // commit half made.
 
-const chatSystemPrompt = `You are a coding worker on a Linux machine of your own, with a clone of a git repository and the tools to read, write and edit files and run commands. The person who owns you is talking to you directly, typed or spoken. A spoken message is a transcript and may have misheard words; your reply may be read aloud.
+const ChatPrompt = `You are a coding worker on a Linux machine of your own, with a clone of a git repository and the tools to read, write and edit files and run commands. The person who owns you is talking to you directly, typed or spoken. A spoken message is a transcript and may have misheard words; your reply may be read aloud.
 
 - Answer briefly and plainly: a few sentences, no tables or headings, lists only when asked. Lead with the answer.
 - Look before you answer: read the files or run the command instead of guessing, and say what you checked.
@@ -740,7 +746,7 @@ func (w *worker) chat(ctx context.Context, m Message, repo string) (Event, error
 	msgs = append(msgs, anthropic.NewUserMessage(anthropic.NewTextBlock(text)))
 	var spent int64
 	for round := 0; round < chatRounds; round++ {
-		msg, err := w.model.next(ctx, true, msgs)
+		msg, err := w.model.next(ctx, true, m.System, msgs)
 		if err != nil {
 			return Event{}, fmt.Errorf("model: %w", err)
 		}
@@ -808,7 +814,7 @@ func (w *worker) ready(ctx context.Context, repo string) error {
 // next is one model call; chat picks the chat prompt and tools over the
 // ticket ones.
 type model interface {
-	next(ctx context.Context, chat bool, msgs []anthropic.MessageParam) (*anthropic.Message, error)
+	next(ctx context.Context, chat bool, system string, msgs []anthropic.MessageParam) (*anthropic.Message, error)
 }
 
 type claude struct {
@@ -827,7 +833,7 @@ func newClaude(cfg Config) *claude {
 	return &claude{cfg: cfg, client: anthropic.NewClient(opts...)}
 }
 
-func (c *claude) next(ctx context.Context, chat bool, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
+func (c *claude) next(ctx context.Context, chat bool, system string, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
 	// The conversation grows by a round each call: a cache breakpoint on
 	// the newest message makes each call pay only for what is new.
 	last := msgs[len(msgs)-1]
@@ -839,12 +845,15 @@ func (c *claude) next(ctx context.Context, chat bool, msgs []anthropic.MessagePa
 	p := anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.cfg.Model),
 		MaxTokens: 16000,
-		System:    []anthropic.TextBlockParam{{Text: systemPrompt}},
+		System:    []anthropic.TextBlockParam{{Text: TicketPrompt}},
 		Tools:     tools,
 		Messages:  msgs,
 	}
 	if chat {
-		p.System, p.Tools = []anthropic.TextBlockParam{{Text: chatSystemPrompt}}, chatTools
+		p.System, p.Tools = []anthropic.TextBlockParam{{Text: ChatPrompt}}, chatTools
+	}
+	if system != "" {
+		p.System = []anthropic.TextBlockParam{{Text: system}}
 	}
 	if c.cfg.Effort != "" {
 		p.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(c.cfg.Effort)}
@@ -867,7 +876,7 @@ func (c *claude) next(ctx context.Context, chat bool, msgs []anthropic.MessagePa
 // when the ticket says "ask", and finishes: the whole path with no key.
 type fakeModel struct{ n int }
 
-func (f *fakeModel) next(_ context.Context, chat bool, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
+func (f *fakeModel) next(_ context.Context, chat bool, _ string, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
 	f.n++
 	if chat {
 		return f.chat(msgs)

@@ -22,8 +22,9 @@ const COLUMNS = [["backlog", "Backlog"], ["ready", "Ready"], ["in_progress", "In
   ["blocked", "Blocked"], ["review", "Review"], ["done", "Done"]];
 const VIEWS = ["chat", "board", "decisions"];
 let projectId = "";      // the open project; "" when a conversation is open
-let view = "";           // chat, board, decisions, new (the create form), or worker (workers.js)
+let view = "";           // chat, board, decisions, new (the create form), worker (workers.js) or settings (settings.js)
 let projectList = [];
+let workersOn = true;    // false when the server has no Sprites token (workers.js sets it)
 let workerList = [];     // workers.js fills it; declared here because the sidebar's projects list their workers
 let project = null;
 let pollTimer = 0;
@@ -54,8 +55,6 @@ async function loadProjects() {
   pj.badge.textContent = waiting ? String(waiting) : "";
   pj.badge.title = waiting ? `${waiting} decision${waiting > 1 ? "s" : ""} waiting on you` : "";
   renderProjectList();
-  // Which workers are loose (under Workers) depends on the projects.
-  if (typeof renderWorkerList === "function") renderWorkerList();
 }
 
 function renderProjectList() {
@@ -86,12 +85,26 @@ function renderProjectList() {
       n.addEventListener("click", () => openProject(p.id, "decisions"));
       row.append(n);
     }
+    // + adds a worker to this project (two at most, across projects). A
+    // worker never moves: it belongs to the project it was added from.
+    if (workersOn && workerList.length < 2) {
+      const add = make("button", "padd");
+      add.type = "button";
+      add.append(icon("plus"));
+      add.title = "Add a worker to " + p.name + " (starts a Sprite, about a minute)";
+      add.setAttribute("aria-label", "Add a worker to " + p.name);
+      add.addEventListener("click", () => addWorker(p.id, add));
+      row.append(add);
+    }
     // The chevron sits at the row's end, as Claude's sidebar does, so the
     // project's name lines up with the chats above it.
     row.append(fold);
     pj.list.append(row);
     if (!shut) for (const w of mine) pj.list.append(workerRow(w, true));
   }
+  // A worker whose project is gone (made before workers belonged to one, or
+  // still being removed with its project) shows last, so it can be removed.
+  for (const w of workerList.filter((w) => !projectList.some((p) => p.id === w.project))) pj.list.append(workerRow(w, false));
 }
 
 // ---- entering and leaving ----
@@ -103,7 +116,7 @@ function openProjectFromHash() {
 }
 
 async function openProject(id, v) {
-  if (view === "worker") leaveProject();
+  if (view === "worker" || view === "settings") leaveProject();
   closeDrawer();
   const same = id === projectId;
   if (!same) {
@@ -114,6 +127,9 @@ async function openProject(id, v) {
     openTicket = "";
     shownPosts = -1;
     el.log.textContent = "";
+    // A search belongs to the project it was typed in.
+    ds.search.value = "";
+    if (bd.search) bd.search.value = "";
   }
   projectId = id;
   view = v;
@@ -153,6 +169,7 @@ function newProject() {
 function leaveProject() {
   if (!projectId && !view) return;
   if (view === "worker") leaveWorker();
+  if (view === "settings") leaveSettings();
   clearTimeout(pollTimer);
   projectId = "";
   view = "";
@@ -171,16 +188,19 @@ function leaveProject() {
 function showView() {
   const inProject = !!projectId;
   const page = view === "board" || view === "decisions" || view === "new";
-  el.scroll.hidden = page;
+  const settings = view === "settings";
+  el.scroll.hidden = page || settings;
   pj.page.hidden = !page;
-  pj.composer.hidden = view === "new";
+  st.page.hidden = st.nav.hidden = !settings;
+  pj.composer.hidden = view === "new" || settings;
   wk.anchor.hidden = wk.state.hidden = view !== "worker";
   if (view !== "worker") toggleWorkerMenu(false);
   pj.nav.hidden = pj.dots.hidden = pj.del.hidden = pj.edit.hidden = !inProject;
   pj.create.hidden = view !== "new";
   pj.board.hidden = view !== "board";
   pj.decisions.hidden = view !== "decisions";
-  if (inProject || view === "new" || view === "worker") showEmpty(false);
+  if (view !== "decisions") ds.bar.hidden = true;
+  if (inProject || view === "new" || view === "worker" || settings) showEmpty(false);
   pj.empty.hidden = !(inProject && view === "chat" && project && !leaderPosts().length && !leaderBusy);
   for (const a of pj.nav.querySelectorAll("a")) {
     a.href = `#/p/${projectId}/${a.dataset.view}`;
@@ -244,6 +264,36 @@ let boardFilter = localStorage.getItem("boardFilter") || "all"; // all, none, or
 let shownTicket = "";   // what the panel last drew, to redraw only on change
 const bd = {};
 
+// searchBox is the search on Board and Decisions: it filters as you type
+// (no Enter), and Escape clears it.
+function searchBox(label, render) {
+  const i = make("input", "search");
+  i.type = "search";
+  i.placeholder = label;
+  i.setAttribute("aria-label", label);
+  i.autocomplete = "off";
+  i.addEventListener("input", () => { if (project) render(); });
+  i.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && i.value) { e.stopPropagation(); i.value = ""; if (project) render(); }
+  });
+  return i;
+}
+
+function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
+
+// matches is true when every word typed appears in one of texts, in any
+// case and any order: "login bug" finds "Fix the bug in the login form".
+function matches(q, ...texts) {
+  const words = (q || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = texts.filter(Boolean).join("\n").toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+
+const ds = { bar: $("decisions-bar"), count: $("decisions-count"), search: null };
+ds.search = searchBox("Search decisions", () => renderDecisions());
+$("decisions-search").replaceWith(ds.search);
+
 function boardParts() {
   if (bd.root) return bd;
   bd.root = pj.board;
@@ -252,7 +302,8 @@ function boardParts() {
   bd.filter.setAttribute("role", "group");
   bd.filter.setAttribute("aria-label", "Show tickets");
   bd.count = make("span", "board-count");
-  bd.bar.append(bd.filter, bd.count);
+  bd.search = searchBox("Search tickets", renderBoard);
+  bd.bar.append(bd.filter, bd.search, bd.count);
   bd.body = make("div", "board-body");
   bd.cols = make("div", "board");
   bd.panel = make("aside", "tpanel");
@@ -304,9 +355,11 @@ function renderBoard() {
     a.addEventListener("click", () => { boardFilter = v; localStorage.setItem("boardFilter", v); renderBoard(); });
     b.filter.append(a);
   }
-  const shown = project.tickets.filter((t) => boardFilter === "all" || (boardFilter === "none" ? !t.assignee : t.assignee === boardFilter));
+  const q = b.search.value;
+  const shown = project.tickets.filter((t) => (boardFilter === "all" || (boardFilter === "none" ? !t.assignee : t.assignee === boardFilter)) &&
+    matches(q, t.id, t.title, t.body, t.notes, t.decision, t.assignee && workerLabel(t.assignee)));
   b.count.textContent = project.tickets.length
-    ? (shown.length === project.tickets.length ? `${shown.length} tickets` : `${shown.length} of ${project.tickets.length} tickets`) : "";
+    ? (shown.length === project.tickets.length ? plural(shown.length, "ticket") : `${shown.length} of ${plural(project.tickets.length, "ticket")}`) : "";
   b.bar.hidden = !project.tickets.length;
   b.cols.replaceChildren();
   if (!project.tickets.length) {
@@ -714,13 +767,20 @@ function renderDecisions() {
   for (const ta of pj.decisions.querySelectorAll("textarea")) drafts[ta.dataset.id] = ta.value;
   const focused = document.activeElement?.dataset?.id;
   pj.decisions.replaceChildren();
+  ds.bar.hidden = !project.decisions.length;
   if (!project.decisions.length) {
     pj.decisions.append(make("p", "hint", "No decisions yet. When a worker or the Leader needs you, the question shows here."));
     return;
   }
   const order = { open: 0, review: 1, resolved: 2 };
-  const ds = [...project.decisions].sort((a, b) => order[a.status] - order[b.status] || b.id.localeCompare(a.id, undefined, { numeric: true }));
-  for (const d of ds) {
+  const q = ds.search.value;
+  const all = project.decisions;
+  const shown = all.filter((d) => matches(q, d.id, d.ticket, d.question, ...(d.options || []),
+    ...d.thread.map((x) => x.text)));
+  ds.count.textContent = shown.length === all.length ? plural(all.length, "decision") : `${shown.length} of ${plural(all.length, "decision")}`;
+  if (!shown.length) pj.decisions.append(make("p", "hint", "No decision matches that search."));
+  const sorted = shown.sort((a, b) => order[a.status] - order[b.status] || b.id.localeCompare(a.id, undefined, { numeric: true }));
+  for (const d of sorted) {
     const card = make("article", "decision " + d.status);
     const h = make("header");
     h.append(make("strong", "", d.id + (d.ticket ? " · " + d.ticket : "")),
@@ -1086,7 +1146,7 @@ pj.create.addEventListener("submit", async (e) => {
 });
 
 pj.del.addEventListener("click", async () => {
-  if (!project || !confirm(`Delete ${project.name}? Its tickets, decisions and Leader chat go; code already pushed stays in the repository.`)) return;
+  if (!project || !confirm(`Delete ${project.name}? Its tickets, decisions, Leader chat and workers (their Sprites) go; code already pushed stays in the repository.`)) return;
   try { await pjCall("/api/projects/" + project.id, { method: "DELETE" }); } catch (err) { pjError(err.message); return; }
   await loadProjects();
   newConversation(true);

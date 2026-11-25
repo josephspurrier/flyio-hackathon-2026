@@ -109,10 +109,26 @@ Each item names its first concrete step.
 - [ ] **A time tool**, or the user's local time in the dated prompt line,
   so it never guesses the hour.
 
+## Settings ([ADR 0011](../decisions/0011-settings-page.md))
+
+- [ ] **Show a worker's real Sprite state.** The sidebar's green dot is
+  the hub's record (ready, on, this project), not the Sprite's: a worker
+  waiting for tickets is paused ("warm") and still shows green. Add
+  `status(ctx, name)` to `spritesAPI` (`GET /v1/sprites/<name>`, which
+  does not wake it), cache it 30 s in `listWorkers`, and draw a paused
+  worker as a hollow dot, "asleep".
+- [ ] **A Voice tab:** move the voice, speed and talk-over from the
+  composer's menu into Settings and save them per user (`settings.Voice`).
+- [ ] **Leader and worker model and effort** per user, next to their
+  prompts (the hub's `MODEL`/`EFFORT` as the default).
+- [ ] **Export or delete my data:** a zip of conversations, memory,
+  projects and settings; delete all of it with a typed confirmation.
+- [ ] **Usage:** turns and tokens today against `TURN_LIMIT`.
+
 ## Memory
 
 - [ ] **Re-run `memcheck.sh` on Haiku** if the default model changes.
-- [ ] **Edit a fact in place** in the Memory panel (today: delete and add).
+- [ ] **Edit a fact in place** in Settings' Memory tab (today: delete and add).
 
 ## Judging and submission
 

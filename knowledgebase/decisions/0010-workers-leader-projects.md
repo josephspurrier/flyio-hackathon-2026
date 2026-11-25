@@ -65,6 +65,10 @@ SDK models projects, tickets or decisions, so that is our own state.
     worker takes inbox files in name order, and moves each to
     `inbox/done/` before it reports the result, so a worker stopped
     between the two never runs a ticket twice.
+  - Each inbox message carries `system`, the owner's prompt from Settings
+    for that kind of run (the worker-chat prompt on a chat, the ticket
+    prompt otherwise), empty for the built-in one; see
+    [0011](0011-settings-page.md).
   - The worker appends its events (started, text, tool, question, done,
     error) as JSON lines to one file, `outbox/events.jsonl`, and to stdout.
   - **As built, the hub polls instead of following the log:** every 2 s
@@ -136,8 +140,13 @@ SDK models projects, tickets or decisions, so that is our own state.
   it. Expanding cards in place, the first design, made the columns jump
   and left no room for the log; a modal hid the board.
 - **The sidebar's levels:** New chat and Memory; then Chats (grouped by
-  day); then Projects, each with its workers nested under it; then
-  Workers, only those with no project. Every heading, day group and
+  day); then Projects, each with its workers nested under it and a + that
+  adds one. There is no Workers section (2026-11-25): a worker is added
+  from its project and never moves to another (`POST /api/workers`
+  without a project, or a mode change naming another project, is
+  refused), and deleting a project removes its workers and their
+  Sprites. A worker left without a project (made before this) shows
+  after the projects so it can be removed. Every heading, day group and
   project folds, remembered per browser (`fold:` keys in localStorage).
   The first sidebar was one flat list of conversations with projects and
   workers dropped in the middle, which read as conversations with extras.
@@ -384,6 +393,11 @@ SDK models projects, tickets or decisions, so that is our own state.
   the upload is checked by reading the file's last byte back.
 - A new worker Sprite reaches the Anthropic gateway (200): the connector
   works org-wide, so workers need no key.
+- Removing a worker while it was still setting up, 2026-11-25, left its
+  Sprite running with no worker (seen live: `-2` stayed after a delete
+  clicked right after +). `remove` ran before `setup` had created the
+  Sprite; `setup` now deletes the Sprite when the worker is gone by the
+  time it finishes (`TestRemoveWhileSettingUp`).
 - `TestWorkersEndToEnd` (`go test -race`) runs the whole loop in FAKE mode
   with real git: two workers, the third refused, single mode turning off,
   a question, the user's answer, the Leader resolving it, the worker

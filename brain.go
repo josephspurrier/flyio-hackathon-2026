@@ -54,11 +54,25 @@ var memoryToolDefs = []anthropic.ToolUnionParam{
 	}},
 }
 
+// prefs are what Settings says about the person talking: their time zone
+// (Settings, else the browser's), what to call them, and their own system
+// prompt (empty is systemPrompt).
+type prefs struct {
+	TZ, Name, Prompt string
+}
+
+func (p prefs) named() string {
+	if p.Name == "" {
+		return ""
+	}
+	return "The user's name is " + p.Name + ".\n\n"
+}
+
 type brain interface {
 	// Reply streams the reply to history as pieces on out, then closes out.
 	// It returns the whole reply. tz is the user's IANA time zone, or "".
 	// mem is the user's memory: shown to the model, and changed by its tools.
-	Reply(ctx context.Context, history []anthropic.MessageParam, tz string, mem memoryTools, out chan<- piece) (string, error)
+	Reply(ctx context.Context, history []anthropic.MessageParam, you prefs, mem memoryTools, out chan<- piece) (string, error)
 }
 
 // piece is a bit of a streamed reply: text, the news that a web search has
@@ -92,7 +106,7 @@ type claude struct {
 	client anthropic.Client
 }
 
-func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, tz string, mem memoryTools, out chan<- piece) (string, error) {
+func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, you prefs, mem memoryTools, out chan<- piece) (string, error) {
 	defer close(out)
 	// Anthropic's own web search runs inside this one request: no tool loop
 	// here. Measured on the Sprite with Sonnet (search_ab.py, 10 questions),
@@ -100,6 +114,7 @@ func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, tz
 	// every one right; 20260209 (dynamic filtering) took 6.8 s and answered
 	// several from stale pages. One search per turn keeps the silence short.
 	search := &anthropic.WebSearchTool20250305Param{MaxUses: anthropic.Int(1)}
+	tz := you.TZ
 	loc, err := time.LoadLocation(tz)
 	if tz == "" || err != nil {
 		loc = time.UTC
@@ -134,12 +149,12 @@ func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, tz
 			Model:     anthropic.Model(c.cfg.Model),
 			MaxTokens: 2048,
 			System: []anthropic.TextBlockParam{{
-				Text:         systemPrompt,
+				Text:         orDefault(you.Prompt, systemPrompt),
 				CacheControl: anthropic.NewCacheControlEphemeralParam(),
 			}, {
 				// After the cache breakpoint, so the cached prompt stays the same.
 				Text: "It is now " + time.Now().In(loc).Format("Monday, January 2, 2006, 3:04 PM") +
-					" where the user is (" + loc.String() + ").\n\n" + memoryPrompt(known),
+					" where the user is (" + loc.String() + ").\n\n" + you.named() + memoryPrompt(known),
 			}},
 			OutputConfig: anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(c.cfg.Effort)},
 			Tools:        tools,
@@ -228,7 +243,7 @@ func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, tz
 // fakeBrain answers without a network, a word at a time like a stream.
 type fakeBrain struct{}
 
-func (fakeBrain) Reply(ctx context.Context, history []anthropic.MessageParam, tz string, mem memoryTools, out chan<- piece) (string, error) {
+func (fakeBrain) Reply(ctx context.Context, history []anthropic.MessageParam, you prefs, mem memoryTools, out chan<- piece) (string, error) {
 	defer close(out)
 	reply := "Got it. This is a fake reply, so you can test the page without any keys. Turn off fake mode to talk to Claude."
 	// Say "search" to see how the page shows a web search.

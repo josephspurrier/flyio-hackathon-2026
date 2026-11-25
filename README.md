@@ -23,8 +23,12 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   searched with Anthropic's web search; it says "Let me check." first so the
   wait is not silent.
 - **Memory.** Tell it about yourself and it saves a short fact, shown as a
-  "Remembered" chip. Every conversation after that knows it. The Memory panel
-  lists, adds and deletes facts.
+  "Remembered" chip. Every conversation after that knows it. Settings'
+  Memory tab lists, adds and deletes facts.
+- **Settings.** Click your name at the bottom of the sidebar: your display
+  name and time zone, System, Light or Dark and an accent color, and the
+  four system prompts (conversations, the Leader, a worker on a ticket, a
+  worker chat), each editable and resettable to the built-in one.
 - **Saved conversations** in a sidebar (a menu on phones), titled by their
   first message.
 - **Backup.** Conversations and memory are copied to a private Tigris bucket
@@ -38,11 +42,11 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   the work into tickets and answers out loud, assigning each to a worker.
   The Board (filter by worker, open a ticket in a side panel to read it,
   assign or unassign it) and Decisions are full pages beside the Leader's
-  chat. Add up to two workers from the
-  sidebar, each its own Sprite, set them to take one ticket or keep going,
+  chat, each with a search that filters as you type. Add up to two
+  workers with the + on a project in the sidebar, each its own Sprite that
+  stays on that project (deleting the project removes them), set them to take one ticket or keep going,
   and they write the code and push it to a GitHub repo. The sidebar has
-  three levels: chats, projects with their workers under them, and the
-  workers no project has. Each worker's page is a chat: its tickets, what
+  two levels: chats, and projects with their workers under them. Each worker's page is a chat: its tickets, what
   it said, the commands it ran, its questions and your answers, the
   commit, and anything you type or say to it, which it answers from its
   own checkout (after the ticket it is on) and reads aloud. It commits and
@@ -181,6 +185,7 @@ What is next: [knowledgebase/backlog](knowledgebase/backlog/backlog.md).
 | `speech.go`, `voices.go` | Deepgram transcription and synthesis. |
 | `sentences.go` | Cuts the streamed reply into speakable chunks. |
 | `store.go`, `memory.go` | Conversations and memory as JSON files. |
+| `settings.go`, `web/settings.js`, `web/theme.js` | The Settings page: name, time zone, theme, color, prompts. |
 | `mirror.go` | Background backup to Tigris. |
 | `projects.go`, `projects_api.go` | Projects, tickets and decisions, and their routes. |
 | `leader.go` | The Leader: ticket and decision tools, no file or shell tools. |

@@ -19,6 +19,7 @@ against, and what it costs. A decision that is replaced stays, with
 | Judge logins and limits | 2026-11-24 | [0008](0008-logins-and-limits.md) |
 | Tigris backup and the Backup status | 2026-11-24 | [0009](0009-tigris-background-mirror.md) |
 | Projects, the Leader and Sprite workers | 2026-11-24 | [0010](0010-workers-leader-projects.md) |
+| Settings (name, time zone, theme, color, prompts, memory) and search | 2026-11-25 | [0011](0011-settings-page.md) |
 
 Smaller features without a decision of their own: mute mic and agent, stop
 button, read-aloud button, voice picker (41 Aura-2 voices) and speed, per

@@ -18,14 +18,12 @@
 "use strict";
 
 const wk = {
-  head: $("workers-head"), list: $("workers-list"), add: $("new-worker"),
   anchor: $("worker-menu-anchor"), gear: $("worker-settings"), menu: $("worker-menu"),
-  state: $("worker-state"), project: $("worker-project"), mode: $("worker-mode"),
+  state: $("worker-state"), mode: $("worker-mode"),
   remove: $("worker-remove"), error: $("worker-error"), help: $("worker-help"),
 };
 let workerName = "";     // the open worker; "" when none
 let wkSent = "";         // the chat id sent from this page and not yet read aloud
-let workersOn = true;    // false when the server has no Sprites token
 let workerLines = 0;     // messages in the log at the last redraw: newer ones fade in
 let workerShown = "";    // what the log shows, so a poll redraws only on change
 // The run in hand, for the "Working" line: when it began, the tokens it
@@ -33,7 +31,6 @@ let workerShown = "";    // what the log shows, so a poll redraws only on change
 // redraws every second between polls.
 const wkRun = { start: 0, tokens: 0, el: null };
 let workerTimer = 0;
-let wkChosen = "";       // a project picked while the worker is off, kept until a mode is set
 
 // wState is a worker's state in words, without a project to compare to.
 // wState is the short label beside a worker's dot. "off" read as if the
@@ -86,24 +83,11 @@ function projectName(id) {
 async function loadWorkers() {
   const res = await api("/api/workers").catch(() => null);
   if (!res) return;
-  if (res.status === 503) { workersOn = false; wk.head.hidden = wk.list.hidden = true; return; }
+  if (res.status === 503) { workersOn = false; renderProjectList(); return; }
   if (!res.ok) return;
   workersOn = true;
-  wk.head.hidden = false;
   workerList = (await res.json()).sort((a, b) => a.slot - b.slot);
-  renderWorkerList();
   renderProjectList();
-}
-
-// renderWorkerList is the Workers list: only the workers with no project
-// (or one since deleted). The others are under their project.
-function renderWorkerList() {
-  wk.list.replaceChildren();
-  wk.add.hidden = workerList.length >= 2;
-  const loose = workerList.filter((w) => !projectList.some((p) => p.id === w.project));
-  if (!workerList.length) wk.list.append(make("div", "conv-empty", "No workers yet. Add one with +."));
-  else if (!loose.length) wk.list.append(make("div", "conv-empty", "Every worker is on a project."));
-  for (const w of loose) wk.list.append(workerRow(w, false));
 }
 
 // workerRow is one worker in the sidebar; nested under a project it is
@@ -119,16 +103,17 @@ function workerRow(w, nested) {
   return row;
 }
 
-wk.add.addEventListener("click", async () => {
-  wk.add.disabled = true;
+// addWorker adds a worker to a project, from the + on the project's row in
+// the sidebar. A worker stays on the project it was added from.
+async function addWorker(projectID, btn) {
+  btn.disabled = true;
   try {
-    // From an open project, the worker joins it (off until started).
-    const w = await post("/api/workers", projectId ? { project: projectId } : {});
+    const w = await post("/api/workers", { project: projectID });
     await loadWorkers();
     openWorker(w.name);
   } catch (e) { alert(e.message); }
-  wk.add.disabled = false;
-});
+  btn.disabled = false;
+}
 
 // ---- the page ----
 
@@ -142,7 +127,6 @@ async function openWorker(name) {
   const same = name === workerName && view === "worker";
   if (!same) {
     leaveProject();
-    wkChosen = "";
     wkSent = "";
     stopReply();
     convId = "";
@@ -155,7 +139,6 @@ async function openWorker(name) {
   view = "worker";
   go("#/w/" + name);
   showView();
-  renderWorkerList();
   renderProjectList();
   const w = workerList.find((x) => x.name === name);
   el.title.textContent = w ? "Worker " + w.slot : "Worker";
@@ -172,11 +155,9 @@ function leaveWorker() {
   clearTimeout(workerTimer);
   workerName = "";
   workerShown = "";
-  wkChosen = "";
   wkSent = "";
   toggleWorkerMenu(false);
   wk.anchor.hidden = wk.state.hidden = true;
-  renderWorkerList();
   renderProjectList();
 }
 
@@ -222,21 +203,9 @@ function renderWorker(pg) {
   wk.help.replaceChildren(make("span", "wdot " + wClass(w)), make("span", "", wHelp(w)));
   if (w.error) wk.state.append(make("span", "werr", w.error));
 
-  // The project choice and the mode. A worker works one project at a time.
-  wk.project.replaceChildren();
-  const none = make("option", "", "Choose a project");
-  none.value = "";
-  wk.project.append(none);
-  for (const p of projectList) {
-    const o = make("option", "", p.name);
-    o.value = p.id;
-    wk.project.append(o);
-  }
-  const pick = w.mode === "off" && wkChosen ? wkChosen : w.project;
-  if (document.activeElement !== wk.project) wk.project.value = projectList.some((p) => p.id === pick) ? pick : "";
+  // The mode. The project is fixed: the one the worker was added from.
   if (document.activeElement !== wk.mode) wk.mode.value = w.mode;
-  wk.project.disabled = wk.mode.disabled = w.state !== "ready";
-  wk.mode.disabled ||= !wk.project.value;
+  wk.mode.disabled = w.state !== "ready";
 
   wkRun.tokens = w.tokens || 0;
   tickWork();
@@ -572,19 +541,12 @@ function addWorkerLine(l, tools) {
 
 async function setWorker() {
   const name = workerName;
-  try { await post("/api/workers/" + encodeURIComponent(name), { mode: wk.mode.value, project: wk.project.value }); }
+  try { await post("/api/workers/" + encodeURIComponent(name), { mode: wk.mode.value }); }
   catch (e) { wkError(e.message); }
   await loadWorkers();
   if (workerName === name) refreshWorker();
 }
 
-wk.project.addEventListener("change", () => {
-  wkChosen = wk.project.value;
-  if (!wk.project.value) { wk.mode.value = "off"; wk.mode.disabled = true; }
-  else wk.mode.disabled = false;
-  // A new project with the mode left on moves the worker now.
-  if (wk.mode.value !== "off" || !wk.project.value) setWorker();
-});
 wk.mode.addEventListener("change", setWorker);
 
 wk.remove.addEventListener("click", async () => {

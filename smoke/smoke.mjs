@@ -61,7 +61,8 @@ await call(`/api/projects/${proj.id}/leader`, { method: "POST", headers: { "Cont
 // A worker (in FAKE mode a goroutine, not a Sprite) takes that ticket and
 // finishes it, so its page has a whole conversation to show.
 const json = { "Content-Type": "application/json" };
-const wkr = await (await call("/api/workers", { method: "POST", headers: json, body: "{}" })).json();
+const loose = await call("/api/workers", { method: "POST", headers: json, body: "{}" });
+const wkr = await (await call("/api/workers", { method: "POST", headers: json, body: JSON.stringify({ project: proj.id }) })).json();
 await until("the worker to be ready", async () => (await (await call("/api/workers")).json()).find((w) => w.name === wkr.name)?.state === "ready");
 const setMode = await call("/api/workers/" + wkr.name, { method: "POST", headers: json, body: JSON.stringify({ mode: "single", project: proj.id }) });
 if (!setMode.ok) throw new Error("worker mode: " + await setMode.text());
@@ -106,10 +107,10 @@ const STATE = `(() => { const $ = (id) => document.getElementById(id); const sho
   nav: shown("project-nav"), board: shown("project-board"), decisions: shown("project-decisions"), create: shown("project-create"),
   composer: shown("composer-wrap"), columns: document.querySelectorAll("#project-board .column").length, chips: document.querySelectorAll("#log .lacts .chip").length,
   placeholder: $("input")?.placeholder || "", hash: location.hash, leaderTab: document.querySelector("#project-nav [data-view=chat]")?.textContent || "",
-  workers: $("workers-list")?.innerText || "", wbar: shown("worker-menu-anchor"), nested: document.querySelectorAll("#projects-list .conv.sub").length,
+  workersSection: !!$("workers-list"), padd: document.querySelectorAll("#projects-list .padd").length, wbar: shown("worker-menu-anchor"), nested: document.querySelectorAll("#projects-list .conv.sub").length,
   log: $("log")?.innerText || "", readable: document.querySelectorAll("#log .msg.bot .actions").length, tickets: document.querySelectorAll("#log .msg.wticket").length, tools: [...document.querySelectorAll("#log .wstep-tool")].map((e) => e.textContent),
   dones: document.querySelectorAll("#log .msg.wdone").length, steps: document.querySelectorAll("#log .wtools").length,
-  wproject: $("worker-project")?.value || "", wmode: $("worker-mode")?.value || "", dotLinks: document.querySelectorAll("#project-dots a.wdot").length }; })()`;
+  wpicker: !!$("worker-project"), wmode: $("worker-mode")?.value || "", dotLinks: document.querySelectorAll("#project-dots a.wdot").length }; })()`;
 
 async function visit(name, hash, checks, width = 1400) {
   console.log(`${name} (${width}px)`);
@@ -131,7 +132,7 @@ async function visit(name, hash, checks, width = 1400) {
 }
 
 const always = (s) => ({ "avatar has the user's initial": s.avatar === "j", "conversation list loaded": s.list.includes("hello smoke"),
-  "projects list loaded": s.projects.includes("Smoke project"), "worker nested under its project": s.nested === 1 && s.projects.includes("Worker 1"), "Workers lists only loose ones": !s.workers.includes("Worker 1"),
+  "projects list loaded": s.projects.includes("Smoke project"), "worker nested under its project": s.nested === 1 && s.projects.includes("Worker 1"), "no Workers section": !s.workersSection, "a + on the project row": s.padd === 1,
   ...(s.hash.startsWith("#/w/") ? {} : { "no worker gear": !s.wbar }) });
 
 for (const width of [1400, 390]) {
@@ -141,7 +142,7 @@ for (const width of [1400, 390]) {
   await visit("project board", `#/p/${proj.id}/board`, (s) => ({ ...always(s), "board shown": s.board, "six columns": s.columns === 6, "composer shown": s.composer, "worker dots link to pages": s.dotLinks === 1 }), width);
   await visit("worker page", `#/w/${wkr.name}`, (s) => ({ ...always(s), "title is Worker 1": s.title === "Worker 1", "worker gear shown": s.wbar, "composer shown": s.composer, "composer talks to the worker": s.placeholder === "Message Worker 1",
     "no project switch": !s.nav, "ticket shown": s.tickets >= 1, "steps shown": s.steps >= 1, "steps name their tool": s.tools.length >= 1 && !s.tools.includes("Tool"), "done card shown": s.dones === 1,
-    "project chosen": s.wproject === proj.id, "mode off after one ticket": s.wmode === "off" }), width);
+    "no project picker": !s.wpicker, "mode off after one ticket": s.wmode === "off" }), width);
   await visit("project decisions", `#/p/${proj.id}/decisions`, (s) => ({ ...always(s), "decisions shown": s.decisions }), width);
   await visit("new project", "#/p/new", (s) => ({ ...always(s), "create form shown": s.create, "composer hidden": !s.composer }), width);
 }
@@ -443,6 +444,78 @@ await sleep(300);
 bs = await evaluate(BOARD);
 !bs.panel ? pass("a click on the dimmed board closes the drawer") : fail("drawer stayed open");
 await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 860, deviceScaleFactor: 1, mobile: false });
+
+// Workers belong to their project: one with no project, or a move, is refused.
+loose.status >= 400 ? pass("a worker with no project is refused") : fail("a loose worker was added: " + loose.status);
+const proj2 = await (await call("/api/projects", { method: "POST", headers: json, body: JSON.stringify({ name: "Other project" }) })).json();
+const wMoved = await call("/api/workers/" + wkr.name, { method: "POST", headers: json, body: JSON.stringify({ mode: "off", project: proj2.id }) });
+wMoved.status >= 400 ? pass("a worker cannot move to another project") : fail("worker moved: " + wMoved.status);
+await call("/api/projects/" + proj2.id, { method: "DELETE" });
+
+// Search on Board and Decisions filters as you type.
+console.log("search");
+pageErrors = [];
+await evaluate(`location.hash = "#/p/${proj.id}/board"`);
+await sleep(800);
+const typeIn = (sel, text) => evaluate(`(() => { const i = document.querySelector(${JSON.stringify(sel)}); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event("input")); })()`);
+await typeIn(".board-bar .search, #project-board .search", "one more");
+await sleep(200);
+bs = await evaluate(BOARD);
+bs.cards.join() === TN ? pass("board search narrows as you type") : fail("board search: " + JSON.stringify(bs.cards));
+await typeIn(".board-bar .search, #project-board .search", "zzqx nothing");
+await sleep(200);
+bs = await evaluate(BOARD);
+bs.cards.length === 0 ? pass("board search with no match shows none") : fail("board no-match: " + JSON.stringify(bs.cards));
+await evaluate(`(() => { const i = document.querySelector("#project-board .search"); i.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); })()`);
+await sleep(200);
+bs = await evaluate(BOARD);
+bs.cards.length >= 2 ? pass("Escape clears the board search") : fail("escape: " + JSON.stringify(bs.cards));
+await evaluate(`location.hash = "#/p/${proj.id}/decisions"`);
+await sleep(800);
+const dshown = await evaluate(`({ bar: !document.getElementById("decisions-bar").hidden, n: document.querySelectorAll("#project-decisions .decision").length })`);
+if (dshown.n) {
+  await typeIn("#decisions-bar .search", "zzqx nothing");
+  await sleep(200);
+  const after = await evaluate(`document.querySelectorAll("#project-decisions .decision").length`);
+  dshown.bar && after === 0 ? pass("decision search narrows as you type") : fail("decision search: " + JSON.stringify({ ...dshown, after }));
+} else pass("no decisions to search (bar hidden: " + !dshown.bar + ")");
+pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
+
+// Settings: opened from the name, saves a theme, a color and a prompt.
+console.log("settings");
+pageErrors = [];
+await evaluate(`document.getElementById("open-settings").click()`);
+await sleep(800);
+const so = await evaluate(`({ hash: location.hash, page: !document.getElementById("settings-page").hidden, title: document.getElementById("title").textContent, composer: !document.getElementById("composer-wrap").hidden })`);
+so.hash === "#/settings/profile" && so.page && so.title === "Settings" && !so.composer ? pass("the name opens Settings") : fail("settings: " + JSON.stringify(so));
+await evaluate(`location.hash = "#/settings/appearance"`);
+await sleep(500);
+await evaluate(`document.querySelector('.st-theme button[data-theme="dark"]').click()`);
+await sleep(500);
+await evaluate(`document.querySelectorAll("#st-swatches .swatch")[1].click()`);
+await sleep(500);
+const look = await evaluate(`({ theme: document.documentElement.dataset.theme, accent: getComputedStyle(document.documentElement).getPropertyValue("--accent-base").trim() })`);
+let saved = (await (await call("/api/settings")).json()).settings;
+look.theme === "dark" && look.accent === "#2563eb" && saved.theme === "dark" && saved.accent === "#2563eb" ? pass("theme and color apply and save") : fail("appearance: " + JSON.stringify({ look, saved }));
+if (process.env.SHOTS) {
+  const { result } = await cdp("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(process.env.SHOTS, "settings-appearance-1400.png"), Buffer.from(result.data, "base64"));
+}
+await evaluate(`location.hash = "#/settings/prompts"`);
+await sleep(500);
+await evaluate(`(() => { const t = document.getElementById("st-prompt-chat"); t.value = "Be terse."; t.dispatchEvent(new Event("input")); t.closest(".st-prompt").querySelector(".btn.primary").click(); })()`);
+await sleep(500);
+saved = (await (await call("/api/settings")).json()).settings;
+saved.prompts?.chat === "Be terse." ? pass("a prompt saves") : fail("prompt: " + JSON.stringify(saved));
+await evaluate(`location.hash = "#/settings/memory"`);
+await sleep(500);
+const mem = await evaluate(`({ shown: !document.getElementById("st-memory").hidden, dialog: !!document.querySelector("dialog#memory") })`);
+mem.shown && !mem.dialog ? pass("Memory is a Settings tab, not a dialog") : fail("memory: " + JSON.stringify(mem));
+await call("/api/settings", { method: "POST", headers: json, body: JSON.stringify({ prompts: {} }) });
+await evaluate(`localStorage.removeItem("appearance")`);
+pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
+await evaluate(`location.hash = "#/p/${proj.id}/board"`);
+await until("the board again", async () => await evaluate(`!!document.querySelector('#project-board .ticket[data-id="${TN}"]')`));
 await evaluate(`document.querySelector('#project-board .ticket[data-id="${TN}"]').click()`);
 await sleep(300);
 await evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);

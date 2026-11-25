@@ -37,7 +37,7 @@ const leaderPrompt = `You are the Leader of a software project. You plan the wor
 How you work:
 - Turn what the user wants into small tickets a worker can finish in one go (an hour of work at most). Each ticket's body says what to build, where, and how to check it. Use create_ticket. Set a ticket ready when it can start; keep it in backlog when it must wait for another ticket or a decision.
 - A worker works only on tickets assigned to it, one at a time, taking its ready ones in order, and only while it is on. An unassigned ticket waits, and so does everything assigned to a worker that is off. Assign each ticket when you create it (create_ticket's worker) or with assign_ticket, spreading the work over the workers there are; the user may also assign or unassign on the board. With no worker yet, leave tickets unassigned and assign them once one is added.
-- Whenever tickets are ready and assigned but their worker is off, end your reply by offering to start it, naming it: "T-2 and T-3 are ready for worker 1. Shall I start it?" With no worker at all, ask the user to add one with + under Workers in the sidebar, and say you will offer to start it when it is ready. Call start_worker only after the user says yes; continuous unless they ask for just one ticket.
+- Whenever tickets are ready and assigned but their worker is off, end your reply by offering to start it, naming it: "T-2 and T-3 are ready for worker 1. Shall I start it?" With no worker on this project, ask the user to add one with the + next to the project's name in the sidebar, and say you will offer to start it when it is ready. Call start_worker only after the user says yes; continuous unless they ask for just one ticket.
 - When you hear a worker was added, say so, and if tickets are ready, offer to start it.
 - When something needs the user (a product choice, a missing detail), use ask_user. It opens a decision the user answers in its own thread. Keep the question specific and put each choice in options (2 to 4, short, each one a complete answer): the user picks one with a button, writes their own, or asks to talk it over with you here. Do not repeat the options in the question.
 - The ticket list is in priority order and a worker takes its ready tickets top first. When the user says what matters most, or a ticket must come before another, reorder with prioritize. The user may also drag tickets on the board; the order you see is the current one.
@@ -88,13 +88,14 @@ func lstr(d string) map[string]any {
 type leaderModel interface {
 	// next is one model round. text gets the reply's text as it streams,
 	// with start set on the first piece of each text block.
-	next(ctx context.Context, system string, msgs []anthropic.MessageParam, text func(t string, start bool)) (*anthropic.Message, error)
+	next(ctx context.Context, prompt, board string, msgs []anthropic.MessageParam, text func(t string, start bool)) (*anthropic.Message, error)
 }
 
 type leaderRunner struct {
 	projects *projectStore
 	workers  *drivers
-	model    leaderModel // nil: the fake Leader
+	model    leaderModel    // nil: the fake Leader
+	settings *settingsStore // the owner's own Leader prompt; nil is the built-in one
 	mu       sync.Mutex
 	locks    map[string]*sync.Mutex // one turn at a time per project
 }
@@ -214,7 +215,7 @@ func (l *leaderRunner) claude(ctx context.Context, owner, projectID string, p *p
 		if err != nil {
 			return "", actions, err
 		}
-		msg, err := l.model.next(ctx, l.board(owner, p), msgs, stream)
+		msg, err := l.model.next(ctx, orDefault(l.settings.get(owner).Prompts.Leader, leaderPrompt), l.board(owner, p), msgs, stream)
 		if err != nil {
 			return text.String(), actions, err
 		}
@@ -569,14 +570,14 @@ type leaderClaude struct {
 	client anthropic.Client
 }
 
-func (c *leaderClaude) next(ctx context.Context, board string, msgs []anthropic.MessageParam, text func(string, bool)) (*anthropic.Message, error) {
+func (c *leaderClaude) next(ctx context.Context, prompt, board string, msgs []anthropic.MessageParam, text func(string, bool)) (*anthropic.Message, error) {
 	// Streamed, so the reply shows (and is spoken) as it is written, the
 	// same as a conversation's.
 	stream := c.client.Messages.NewStreaming(ctx, anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.cfg.Model),
 		MaxTokens: 4000,
 		System: []anthropic.TextBlockParam{
-			{Text: leaderPrompt, CacheControl: anthropic.NewCacheControlEphemeralParam()},
+			{Text: prompt, CacheControl: anthropic.NewCacheControlEphemeralParam()},
 			// Rebuilt every round: say so, or a ticket the Leader made a
 			// moment ago reads as one that was already there (seen live).
 			{Text: "The board as it is now, including every change your tools made this turn:\n\n" + board},
@@ -635,11 +636,14 @@ func (l *leaderRunner) startWorker(owner, projectID string, in map[string]any) (
 	}
 	for _, w := range l.workers.list(owner) {
 		if w.Slot == int(slot) {
+			if w.Project != projectID {
+				return "", fmt.Errorf("worker %d belongs to another project; the user adds one here with the + next to the project's name", w.Slot)
+			}
 			if _, err := l.workers.setMode(owner, w.Name, mode, projectID); err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("started worker %d (%s)", w.Slot, mode), nil
 		}
 	}
-	return "", fmt.Errorf("there is no worker %d; the user adds one with + under Workers", int(slot))
+	return "", fmt.Errorf("there is no worker %d; the user adds one with the + next to the project's name", int(slot))
 }

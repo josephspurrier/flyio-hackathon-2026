@@ -201,6 +201,15 @@ func (a *app) deleteProject(w http.ResponseWriter, r *http.Request, user string)
 		httpErr(w, err)
 		return
 	}
+	// Its workers go with it: a worker never moves to another project.
+	// Deleting a Sprite takes a few seconds, so the page does not wait.
+	if a.workers != nil {
+		for _, x := range a.workers.list(owner) {
+			if x.Project == id {
+				go a.workers.remove(owner, x.Name)
+			}
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -404,7 +413,7 @@ func (a *app) addWorker(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	var in struct{ Project string }
-	readJSON(r, &in) // an empty body is a worker on no project
+	readJSON(r, &in) // no project is refused: a worker is added from one
 	x, err := a.workers.add(userHash(user), in.Project)
 	if err != nil {
 		httpErr(w, err)
