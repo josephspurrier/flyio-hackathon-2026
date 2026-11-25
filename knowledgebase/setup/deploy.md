@@ -54,6 +54,19 @@ sprite exec -s hackathon -- mkdir -p /home/sprite/voice
 sprite file push -s hackathon users.txt /home/sprite/voice/users.txt
 ```
 
+## 5b. Optional: workers
+
+Projects can run worker Sprites ([ADR 0010](../decisions/0010-workers-leader-projects.md)).
+Put two tokens on the Sprite, 0600, never in the repo:
+
+- `~/voice/sprites.token`: a Sprites API token (sprites.dev, Tokens).
+- `~/voice/github.token`: a fine-grained GitHub token with Contents read
+  and write on the demo repo only.
+
+`make deploy` also builds and pushes `~/voice/worker`, which the hub
+uploads to each new worker. Without the Sprites token the board works and
+the page says workers are not set up.
+
 ## 6. Deploy and start
 
 ```bash

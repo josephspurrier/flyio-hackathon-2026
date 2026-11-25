@@ -1,0 +1,497 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
+)
+
+// The Leader (ADR 0010) is one persistent conversation per project. It
+// plans tickets, assigns them to workers, talks decisions through with the
+// user and reviews finished work. Its only tools change the project's
+// tickets and decisions: no files, no shell, no network. It runs on the
+// hub, which holds the org-wide Sprites token, and a tool that reached
+// the machine would reach that token.
+
+type leader interface {
+	// chat is a message from the user; it returns when the Leader has
+	// answered and the project is saved.
+	chat(ctx context.Context, owner, projectID, text string) error
+	// event tells the Leader something happened (a ticket finished, a
+	// decision was answered). It runs in the background.
+	event(owner, projectID, text string)
+}
+
+const leaderPrompt = `You are the Leader of a software project. You plan the work as tickets, hand tickets to workers (AI engineers, each on its own machine, who write code in the project's folder of a shared git repository and push to main), talk decisions through with the user, and review finished work.
+
+How you work:
+- Turn what the user wants into small tickets a worker can finish in one go (an hour of work at most). Each ticket's body says what to build, where, and how to check it. Use create_ticket. Set a ticket ready when it can start; keep it in backlog when it must wait for another ticket or a decision.
+- Workers pick up ready tickets by themselves. Use assign_ticket only to send a ticket to one particular worker.
+- When something needs the user (a product choice, a missing detail), use ask_user. It opens a decision the user answers in its own thread. Keep questions specific, with the options.
+- When the user answers a decision, read the whole thread. If it is settled, resolve_decision with the answer in a form a worker can act on; if not, reply_decision to ask a follow-up.
+- When a ticket finishes you get its summary and commit. Approve it with approve_ticket when the summary shows it does what the ticket asked, or send_back with specific notes saying what to fix. You cannot read the code: judge by the summary, and when it is too vague to judge, send it back asking for a clearer summary.
+- Reply to the user in plain, short sentences: what you did and what happens next. Do not repeat the ticket list back; the user can see the board.`
+
+var leaderTools = []anthropic.ToolUnionParam{
+	ltool("create_ticket", "Create a ticket.", map[string]any{
+		"title": lstr("Short and specific."), "body": lstr("What to build, where, and how to check it."),
+		"status": map[string]any{"type": "string", "enum": []string{stBacklog, stReady}}}, "title", "body", "status"),
+	ltool("update_ticket", "Change a ticket's title, body or status. Statuses: backlog, ready, blocked, done. A ticket a worker is on (in_progress) cannot be changed.", map[string]any{
+		"id": lstr("Such as T-3."), "title": lstr(""), "body": lstr(""), "status": map[string]any{"type": "string", "enum": []string{stBacklog, stReady, stBlocked, stDone}}}, "id"),
+	ltool("assign_ticket", "Send a ready ticket to one worker, by its number (1 or 2), or 0 for whichever is free first.", map[string]any{
+		"id": lstr(""), "worker": map[string]any{"type": "integer", "enum": []int{0, 1, 2}}}, "id", "worker"),
+	ltool("ask_user", "Open a decision: one question the user answers in its own thread.", map[string]any{
+		"question": lstr("Specific, with the options."), "ticket": lstr("The ticket it is about, if any.")}, "question"),
+	ltool("reply_decision", "Post a follow-up in a decision's thread; it waits on the user again.", map[string]any{
+		"id": lstr("Such as D-2."), "text": lstr("")}, "id", "text"),
+	ltool("resolve_decision", "Close a decision with its answer. If a worker is waiting on it, the answer goes to that worker and the ticket carries on.", map[string]any{
+		"id": lstr(""), "answer": lstr("The decision, in a form a worker can act on.")}, "id", "answer"),
+	ltool("approve_ticket", "A finished ticket (in review) is good: mark it done.", map[string]any{"id": lstr("")}, "id"),
+	ltool("send_back", "A finished ticket (in review) is not right: send it back to its worker with notes.", map[string]any{
+		"id": lstr(""), "notes": lstr("Specifically what to change.")}, "id", "notes"),
+}
+
+func ltool(name, desc string, props map[string]any, req ...string) anthropic.ToolUnionParam {
+	return anthropic.ToolUnionParam{OfTool: &anthropic.ToolParam{Name: name, Description: anthropic.String(desc),
+		InputSchema: anthropic.ToolInputSchemaParam{Properties: props, Required: req}}}
+}
+func lstr(d string) map[string]any {
+	m := map[string]any{"type": "string"}
+	if d != "" {
+		m["description"] = d
+	}
+	return m
+}
+
+type leaderModel interface {
+	next(ctx context.Context, system string, msgs []anthropic.MessageParam) (*anthropic.Message, error)
+}
+
+type leaderRunner struct {
+	projects *projectStore
+	workers  *drivers
+	model    leaderModel // nil: the fake Leader
+	mu       sync.Mutex
+	locks    map[string]*sync.Mutex // one turn at a time per project
+}
+
+func newLeader(cfg config, projects *projectStore) *leaderRunner {
+	l := &leaderRunner{projects: projects, locks: map[string]*sync.Mutex{}}
+	if !cfg.Fake {
+		opts := []option.RequestOption{option.WithBaseURL(cfg.AnthropicBase)}
+		if cfg.AnthropicKey != "" {
+			opts = append(opts, option.WithAPIKey(cfg.AnthropicKey))
+		} else {
+			opts = append(opts, option.WithAPIKey("sprites-gateway"), option.WithHeaderDel("x-api-key"))
+		}
+		l.model = &leaderClaude{cfg: cfg, client: anthropic.NewClient(opts...)}
+	}
+	return l
+}
+
+func (l *leaderRunner) lock(projectID string) func() {
+	l.mu.Lock()
+	m := l.locks[projectID]
+	if m == nil {
+		m = &sync.Mutex{}
+		l.locks[projectID] = m
+	}
+	l.mu.Unlock()
+	m.Lock()
+	return m.Unlock
+}
+
+func (l *leaderRunner) chat(ctx context.Context, owner, projectID, text string) error {
+	return l.turn(ctx, owner, projectID, post{From: "user", Text: clip(text, 4000), At: time.Now().UTC()})
+}
+
+func (l *leaderRunner) event(owner, projectID, text string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	if err := l.turn(ctx, owner, projectID, post{From: "event", Text: clip(text, 4000), At: time.Now().UTC()}); err != nil {
+		log.Printf("leader: %v", err)
+	}
+}
+
+// maxLeaderPosts is how much of the conversation the Leader is sent. The
+// board in its instructions carries the state, so old talk can go.
+const maxLeaderPosts = 60
+
+func (l *leaderRunner) turn(ctx context.Context, owner, projectID string, in post) error {
+	defer l.lock(projectID)()
+	p, err := l.projects.update(owner, projectID, func(p *project) error {
+		p.Leader = append(p.Leader, in)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	var reply string
+	var actions []string
+	if l.model == nil {
+		reply, actions = l.fake(owner, p, in)
+	} else {
+		reply, actions, err = l.claude(ctx, owner, projectID, p)
+		if err != nil {
+			reply = "I hit an error and could not finish that: " + err.Error()
+		}
+	}
+	_, uerr := l.projects.update(owner, projectID, func(p *project) error {
+		p.Leader = append(p.Leader, post{From: "leader", Text: clip(reply, 4000), Actions: actions, At: time.Now().UTC()})
+		return nil
+	})
+	if l.workers != nil {
+		l.workers.nudge()
+	}
+	if err != nil {
+		return err
+	}
+	return uerr
+}
+
+func (l *leaderRunner) claude(ctx context.Context, owner, projectID string, p *project) (string, []string, error) {
+	msgs := leaderHistory(p.Leader)
+	var actions []string
+	var text strings.Builder
+	for round := 0; round < 8; round++ {
+		// The board is rebuilt every round, so it shows the last tool's change.
+		p, err := l.projects.get(owner, projectID)
+		if err != nil {
+			return "", actions, err
+		}
+		msg, err := l.model.next(ctx, l.board(owner, p), msgs)
+		if err != nil {
+			return text.String(), actions, err
+		}
+		msgs = append(msgs, msg.ToParam())
+		var results []anthropic.ContentBlockParamUnion
+		for _, block := range msg.Content {
+			switch b := block.AsAny().(type) {
+			case anthropic.TextBlock:
+				if t := strings.TrimSpace(b.Text); t != "" {
+					if text.Len() > 0 {
+						text.WriteString("\n\n")
+					}
+					text.WriteString(t)
+				}
+			case anthropic.ToolUseBlock:
+				var in map[string]any
+				json.Unmarshal([]byte(b.JSON.Input.Raw()), &in)
+				out, err := l.do(owner, projectID, b.Name, in)
+				if err != nil {
+					out = "Error: " + err.Error()
+				} else {
+					actions = append(actions, out)
+				}
+				results = append(results, anthropic.NewToolResultBlock(b.ID, out, err != nil))
+			}
+		}
+		if msg.StopReason != anthropic.StopReasonToolUse {
+			break
+		}
+		msgs = append(msgs, anthropic.NewUserMessage(results...))
+	}
+	if text.Len() == 0 {
+		text.WriteString("Done.")
+	}
+	return text.String(), actions, nil
+}
+
+// leaderHistory turns the saved conversation into messages: the user and
+// events speak as the user, the Leader as the assistant, with runs of one
+// side merged so the roles alternate.
+func leaderHistory(posts []post) []anthropic.MessageParam {
+	if len(posts) > maxLeaderPosts {
+		posts = posts[len(posts)-maxLeaderPosts:]
+	}
+	var msgs []anthropic.MessageParam
+	lastRole := ""
+	for _, x := range posts {
+		role, t := "user", x.Text
+		switch x.From {
+		case "leader":
+			role = "assistant"
+			if len(x.Actions) > 0 {
+				t += "\n[done: " + strings.Join(x.Actions, "; ") + "]"
+			}
+		case "event":
+			t = "[event] " + t
+		}
+		if len(msgs) == 0 && role == "assistant" {
+			continue
+		}
+		blk := anthropic.NewTextBlock(t)
+		if role == lastRole {
+			m := &msgs[len(msgs)-1]
+			if m.OfUser != nil {
+				m.OfUser.Content = append(m.OfUser.Content, blk)
+			} else {
+				m.OfAssistant.Content = append(m.OfAssistant.Content, blk)
+			}
+			continue
+		}
+		if role == "user" {
+			msgs = append(msgs, anthropic.NewUserMessage(blk))
+		} else {
+			msgs = append(msgs, anthropic.NewAssistantMessage(blk))
+		}
+		lastRole = role
+	}
+	return msgs
+}
+
+// board is the project as the Leader sees it at the start of each round.
+func (l *leaderRunner) board(owner string, p *project) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Project: %s\nFolder in the repository: %s/\nBrief: %s\n\nTickets:\n", p.Name, p.Slug, orNone(p.Brief))
+	if len(p.Tickets) == 0 {
+		b.WriteString("(none yet)\n")
+	}
+	for _, t := range p.Tickets {
+		fmt.Fprintf(&b, "- %s [%s] %s", t.ID, t.Status, t.Title)
+		if t.Assignee != "" {
+			fmt.Fprintf(&b, " (worker %s)", t.Assignee[strings.LastIndex(t.Assignee, "-")+1:])
+		}
+		if t.Status != stDone {
+			fmt.Fprintf(&b, "\n  %s", clip(strings.ReplaceAll(t.Body, "\n", " "), 300))
+		}
+		if t.Notes != "" {
+			fmt.Fprintf(&b, "\n  Review notes: %s", clip(t.Notes, 300))
+		}
+		if t.Status == stReview || t.Status == stBlocked {
+			if t.Summary != "" {
+				fmt.Fprintf(&b, "\n  Summary: %s", clip(t.Summary, 600))
+			}
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\nDecisions not yet resolved:\n")
+	n := 0
+	for _, d := range p.Decisions {
+		if d.Status == dResolved {
+			continue
+		}
+		n++
+		who := "waiting on the user"
+		if d.Status == dReview {
+			who = "the user answered: yours to resolve or reply to"
+		}
+		fmt.Fprintf(&b, "- %s (%s)", d.ID, who)
+		if d.Ticket != "" {
+			fmt.Fprintf(&b, " about %s", d.Ticket)
+		}
+		b.WriteString("\n")
+		for _, x := range d.Thread {
+			fmt.Fprintf(&b, "  %s: %s\n", x.From, clip(strings.ReplaceAll(x.Text, "\n", " "), 600))
+		}
+	}
+	if n == 0 {
+		b.WriteString("(none)\n")
+	}
+	b.WriteString("\nWorkers:\n")
+	ws := []*workerRec{}
+	if l.workers != nil {
+		ws = l.workers.list(owner)
+	}
+	if len(ws) == 0 {
+		b.WriteString("(none: the user adds workers on the board; tickets wait in ready until one is on)\n")
+	}
+	for _, w := range ws {
+		on := w.Mode
+		if w.Project != p.ID && w.Mode != modeOff {
+			on += ", on another project"
+		}
+		fmt.Fprintf(&b, "- worker %d: %s, %s", w.Slot, w.State, on)
+		if w.Ticket != "" && w.Project == p.ID {
+			fmt.Fprintf(&b, ", on %s", w.Ticket)
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+func orNone(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "(none)"
+	}
+	return s
+}
+
+// do runs one Leader tool and returns what it did, for the reply's list.
+func (l *leaderRunner) do(owner, projectID, name string, in map[string]any) (string, error) {
+	str := func(k string) string { v, _ := in[k].(string); return strings.TrimSpace(v) }
+	var out string
+	var answer struct{ ticket, text string }
+	_, err := l.projects.update(owner, projectID, func(p *project) error {
+		switch name {
+		case "create_ticket":
+			if str("title") == "" {
+				return errors.New("a ticket needs a title")
+			}
+			if len(p.Tickets) >= 200 {
+				return errors.New("this project has 200 tickets, the most it can hold")
+			}
+			st := str("status")
+			if st != stReady {
+				st = stBacklog
+			}
+			t := p.addTicket(str("title"), str("body"), st)
+			out = fmt.Sprintf("created %s (%s)", t.ID, t.Status)
+		case "update_ticket", "assign_ticket", "approve_ticket", "send_back":
+			t := p.ticket(str("id"))
+			if t == nil {
+				return fmt.Errorf("no ticket %s", str("id"))
+			}
+			switch name {
+			case "update_ticket":
+				if t.Status == stInProgress {
+					return errors.New(t.ID + " is in progress on a worker")
+				}
+				if v := str("title"); v != "" {
+					t.Title = clip(v, 120)
+				}
+				if v := str("body"); v != "" {
+					t.Body = clip(v, 4000)
+				}
+				if v := str("status"); v != "" {
+					if v == stInProgress || v == stReview || !validStatus(v) {
+						return errors.New("status must be backlog, ready, blocked or done")
+					}
+					t.Status = v
+					if v == stReady || v == stBacklog {
+						t.Assignee = ""
+					}
+				}
+				t.Updated = time.Now().UTC()
+				out = fmt.Sprintf("updated %s (%s)", t.ID, t.Status)
+			case "assign_ticket":
+				if t.Status != stReady && t.Status != stBacklog {
+					return fmt.Errorf("%s is %s; only backlog or ready tickets can be assigned", t.ID, t.Status)
+				}
+				n, _ := in["worker"].(float64)
+				t.Status, t.Assignee = stReady, ""
+				if n >= 1 {
+					t.Assignee = fmt.Sprintf("worker-%s-%d", owner, int(n))
+				}
+				out = fmt.Sprintf("assigned %s to %s", t.ID, map[bool]string{true: "worker " + strconv.Itoa(int(n)), false: "the first free worker"}[n >= 1])
+			case "approve_ticket":
+				if t.Status != stReview {
+					return fmt.Errorf("%s is %s, not in review", t.ID, t.Status)
+				}
+				t.Status = stDone
+				t.log("done", "Approved by the Leader.")
+				out = "approved " + t.ID
+			case "send_back":
+				if t.Status != stReview {
+					return fmt.Errorf("%s is %s, not in review", t.ID, t.Status)
+				}
+				// Any free worker may take it: each ticket starts from a
+				// fresh clone, with the notes, so none has an advantage.
+				t.Status, t.Assignee, t.Notes = stReady, "", clip(str("notes"), 2000)
+				t.log("text", "Sent back: "+t.Notes)
+				out = "sent " + t.ID + " back"
+			}
+		case "ask_user":
+			if str("question") == "" {
+				return errors.New("no question")
+			}
+			tid := str("ticket")
+			if tid != "" && p.ticket(tid) == nil {
+				tid = ""
+			}
+			d := p.addDecision(tid, str("question"), "leader")
+			out = "opened " + d.ID
+		case "reply_decision", "resolve_decision":
+			d := p.decision(str("id"))
+			if d == nil {
+				return fmt.Errorf("no decision %s", str("id"))
+			}
+			if d.Status == dResolved {
+				return errors.New(d.ID + " is already resolved")
+			}
+			now := time.Now().UTC()
+			if name == "reply_decision" {
+				d.Thread = append(d.Thread, post{From: "leader", Text: clip(str("text"), 2000), At: now})
+				d.Status, d.Updated = dOpen, now
+				out = "replied on " + d.ID
+				break
+			}
+			d.Thread = append(d.Thread, post{From: "leader", Text: "Resolved: " + clip(str("answer"), 2000), At: now})
+			d.Status, d.Updated = dResolved, now
+			out = "resolved " + d.ID
+			if t := p.ticket(d.Ticket); t != nil && t.Status == stBlocked && t.Decision == d.ID {
+				answer.ticket, answer.text = t.ID, str("answer")
+			}
+		default:
+			return fmt.Errorf("no tool %s", name)
+		}
+		return nil
+	})
+	if err == nil && answer.ticket != "" && l.workers != nil {
+		if err := l.workers.answer(owner, projectID, answer.ticket, answer.text); err != nil {
+			return out, fmt.Errorf("resolved, but the answer did not reach the worker: %w", err)
+		}
+		out += ", answer sent to the worker on " + answer.ticket
+	}
+	return out, err
+}
+
+// fake is the Leader with FAKE=1: a message from the user becomes a ready
+// ticket ("ask" opens a decision instead), finished work is approved, and
+// an answered decision is resolved with the user's last words.
+func (l *leaderRunner) fake(owner string, p *project, in post) (string, []string) {
+	var acts []string
+	run := func(name string, args map[string]any) {
+		if out, err := l.do(owner, p.ID, name, args); err == nil {
+			acts = append(acts, out)
+		}
+	}
+	switch {
+	case in.From == "user" && strings.Contains(strings.ToLower(in.Text), "ask me"):
+		run("ask_user", map[string]any{"question": "Which do you want: " + in.Text + "?"})
+		return "I opened a decision for that.", acts
+	case in.From == "user":
+		run("create_ticket", map[string]any{"title": in.Text, "body": in.Text, "status": stReady})
+		return "I made a ticket for that. A worker that is on will pick it up.", acts
+	case strings.Contains(in.Text, "waits for your review"):
+		id := strings.Fields(in.Text)[0]
+		run("approve_ticket", map[string]any{"id": id})
+		return "Approved " + id + ".", acts
+	case strings.HasPrefix(in.Text, "The user answered "):
+		id := strings.TrimSuffix(strings.Fields(in.Text)[3], ".")
+		last := in.Text[strings.LastIndex(in.Text, "user: ")+6:]
+		run("resolve_decision", map[string]any{"id": id, "answer": strings.TrimSpace(last)})
+		return "Resolved " + id + ".", acts
+	}
+	return "Noted.", acts
+}
+
+type leaderClaude struct {
+	cfg    config
+	client anthropic.Client
+}
+
+func (c *leaderClaude) next(ctx context.Context, board string, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
+	return c.client.Messages.New(ctx, anthropic.MessageNewParams{
+		Model:     anthropic.Model(c.cfg.Model),
+		MaxTokens: 4000,
+		System: []anthropic.TextBlockParam{
+			{Text: leaderPrompt, CacheControl: anthropic.NewCacheControlEphemeralParam()},
+			// Rebuilt every round: say so, or a ticket the Leader made a
+			// moment ago reads as one that was already there (seen live).
+			{Text: "The board as it is now, including every change your tools made this turn:\n\n" + board},
+		},
+		OutputConfig: anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(c.cfg.Effort)},
+		Tools:        leaderTools,
+		Messages:     msgs,
+	})
+}

@@ -1,0 +1,305 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// newDrivers sets up the worker driver: Sprites for real with a Sprites
+// token, folders and goroutines with FAKE=1, and none otherwise (the board
+// still works; the page says workers are not set up).
+func newDrivers(cfg config, projects *projectStore, l leader) *drivers {
+	d := &drivers{dir: filepath.Join(cfg.DataDir, "workers"), projects: projects, leader: l,
+		kick: make(chan struct{}, 1), poll: 2 * time.Second}
+	switch {
+	case cfg.Fake:
+		repo, err := fakeRepo(filepath.Join(cfg.DataDir, "fake-repo.git"))
+		if err != nil {
+			log.Printf("workers: no fake repo, so no workers: %v", err)
+			return nil
+		}
+		d.api = newLocalSprites(filepath.Join(cfg.DataDir, "fake-sprites"))
+		d.cfg = workerConfig{RepoURL: repo, Model: "fake"}
+		d.poll = 500 * time.Millisecond
+	case cfg.SpritesTokenFile != "":
+		api, err := newSpritesHTTP(cfg.SpritesTokenFile)
+		if err != nil {
+			log.Printf("workers: off: %v", err)
+			return nil
+		}
+		d.api = api
+		d.cfg = workerConfig{BinFile: cfg.WorkerBin, TokenFile: cfg.GithubTokenFile,
+			RepoURL: "https://github.com/" + cfg.WorkerRepo + ".git", RepoWeb: "https://github.com/" + cfg.WorkerRepo,
+			Model: cfg.WorkerModel, Effort: cfg.WorkerEffort, Anthropic: cfg.AnthropicBase}
+	default:
+		return nil
+	}
+	return d
+}
+
+// fakeRepo makes a local bare repository with one commit on main, standing
+// in for the GitHub repo with FAKE=1.
+func fakeRepo(bare string) (string, error) {
+	abs, _ := filepath.Abs(bare)
+	if _, err := os.Stat(filepath.Join(abs, "HEAD")); err == nil {
+		return abs, nil
+	}
+	seed, err := os.MkdirTemp("", "seed")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(seed)
+	steps := [][]string{
+		{"init", "-q", "--bare", "-b", "main", abs},
+		{"-C", seed, "init", "-q", "-b", "main"},
+		{"-C", seed, "commit", "-q", "--allow-empty", "-m", "Start"},
+		{"-C", seed, "push", "-q", abs, "main"},
+	}
+	for _, s := range steps {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=fake", "-c", "user.email=fake@fake"}, s...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("git %v: %v: %s", s, err, out)
+		}
+	}
+	return abs, nil
+}
+
+func readJSON(r *http.Request, v any) error {
+	return json.NewDecoder(http.MaxBytesReader(nil, r.Body, 64<<10)).Decode(v)
+}
+
+func httpErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errNoProject), errors.Is(err, errNoWorker):
+		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, errTooMany):
+		http.Error(w, err.Error(), http.StatusConflict)
+	default:
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	}
+}
+
+func (a *app) listProjects(w http.ResponseWriter, r *http.Request, user string) {
+	l, err := a.projects.list(userHash(user))
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	writeJSON(w, l)
+}
+
+func (a *app) createProject(w http.ResponseWriter, r *http.Request, user string) {
+	var in struct{ Name, Brief string }
+	if err := readJSON(r, &in); err != nil {
+		httpErr(w, err)
+		return
+	}
+	p, err := a.projects.create(userHash(user), in.Name, in.Brief)
+	if err != nil {
+		httpErr(w, err)
+		return
+	}
+	writeJSON(w, a.view(user, p))
+}
+
+// projectView is a project with the user's workers, for the board.
+type projectView struct {
+	*project
+	Workers   []*workerRec `json:"workers"`
+	WorkersOn bool         `json:"workers_on"` // can workers be added at all
+	Repo      string       `json:"repo,omitempty"`
+}
+
+func (a *app) view(user string, p *project) projectView {
+	v := projectView{project: p, Workers: []*workerRec{}}
+	if a.workers != nil {
+		v.WorkersOn, v.Workers, v.Repo = true, a.workers.list(userHash(user)), a.workers.cfg.RepoWeb
+	}
+	return v
+}
+
+func (a *app) getProject(w http.ResponseWriter, r *http.Request, user string) {
+	p, err := a.projects.get(userHash(user), r.PathValue("id"))
+	if err != nil {
+		httpErr(w, err)
+		return
+	}
+	writeJSON(w, a.view(user, p))
+}
+
+func (a *app) deleteProject(w http.ResponseWriter, r *http.Request, user string) {
+	id, owner := r.PathValue("id"), userHash(user)
+	if a.workers != nil {
+		for _, x := range a.workers.list(owner) {
+			if x.Project == id && x.Ticket != "" {
+				http.Error(w, "a worker is on "+x.Ticket+" in this project: turn it off first", http.StatusConflict)
+				return
+			}
+		}
+	}
+	if err := a.projects.delete(owner, id); err != nil {
+		httpErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// leaderChat sends the user's message to the Leader and answers with the
+// project once the Leader has replied (several seconds with tools).
+func (a *app) leaderChat(w http.ResponseWriter, r *http.Request, user string) {
+	var in struct{ Text string }
+	if err := readJSON(r, &in); err != nil || strings.TrimSpace(in.Text) == "" {
+		http.Error(w, "say something", http.StatusBadRequest)
+		return
+	}
+	if !a.auth.spend(user) {
+		http.Error(w, "daily limit reached", http.StatusTooManyRequests)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+	defer cancel()
+	id := r.PathValue("id")
+	if err := a.leader.chat(ctx, userHash(user), id, in.Text); err != nil {
+		httpErr(w, err)
+		return
+	}
+	a.getProject(w, r, user)
+}
+
+// answerDecision posts the user's reply in a decision's thread and hands
+// it to the Leader, which resolves it or asks a follow-up.
+func (a *app) answerDecision(w http.ResponseWriter, r *http.Request, user string) {
+	var in struct{ Text string }
+	if err := readJSON(r, &in); err != nil || strings.TrimSpace(in.Text) == "" {
+		http.Error(w, "write an answer", http.StatusBadRequest)
+		return
+	}
+	owner, id, did := userHash(user), r.PathValue("id"), r.PathValue("did")
+	var tell string
+	p, err := a.projects.update(owner, id, func(p *project) error {
+		d := p.decision(did)
+		if d == nil {
+			return errNoProject
+		}
+		if d.Status == dResolved {
+			return errors.New(d.ID + " is already resolved")
+		}
+		now := time.Now().UTC()
+		d.Thread = append(d.Thread, post{From: "user", Text: clip(in.Text, 4000), At: now})
+		d.Status, d.Updated = dReview, now
+		var b strings.Builder
+		fmt.Fprintf(&b, "The user answered %s.", d.ID)
+		if d.Ticket != "" {
+			fmt.Fprintf(&b, " It is about %s.", d.Ticket)
+		}
+		b.WriteString(" The thread:\n")
+		for _, x := range d.Thread {
+			fmt.Fprintf(&b, "%s: %s\n", x.From, x.Text)
+		}
+		tell = strings.TrimSpace(b.String())
+		return nil
+	})
+	if err != nil {
+		httpErr(w, err)
+		return
+	}
+	go a.leader.event(owner, id, tell)
+	writeJSON(w, a.view(user, p))
+}
+
+// moveTicket is the board's manual override: the user moves a ticket that
+// no worker is on.
+func (a *app) moveTicket(w http.ResponseWriter, r *http.Request, user string) {
+	var in struct{ Status string }
+	if err := readJSON(r, &in); err != nil {
+		httpErr(w, err)
+		return
+	}
+	p, err := a.projects.update(userHash(user), r.PathValue("id"), func(p *project) error {
+		t := p.ticket(r.PathValue("tid"))
+		if t == nil {
+			return errNoProject
+		}
+		if t.Status == stInProgress || in.Status == stInProgress || in.Status == stReview || !validStatus(in.Status) {
+			return errors.New("a ticket a worker is on cannot be moved, and none can be moved to in progress or review")
+		}
+		t.Status, t.Updated = in.Status, time.Now().UTC()
+		if in.Status == stReady || in.Status == stBacklog {
+			t.Assignee = ""
+		}
+		t.log("text", "Moved to "+in.Status+" by the user.")
+		return nil
+	})
+	if err != nil {
+		httpErr(w, err)
+		return
+	}
+	if a.workers != nil {
+		a.workers.nudge()
+	}
+	writeJSON(w, a.view(user, p))
+}
+
+func (a *app) needWorkers(w http.ResponseWriter) bool {
+	if a.workers == nil {
+		http.Error(w, "workers are not set up on this server (SPRITES_TOKEN_FILE)", http.StatusServiceUnavailable)
+		return false
+	}
+	return true
+}
+
+func (a *app) listWorkers(w http.ResponseWriter, r *http.Request, user string) {
+	if !a.needWorkers(w) {
+		return
+	}
+	writeJSON(w, a.workers.list(userHash(user)))
+}
+
+func (a *app) addWorker(w http.ResponseWriter, r *http.Request, user string) {
+	if !a.needWorkers(w) {
+		return
+	}
+	x, err := a.workers.add(userHash(user))
+	if err != nil {
+		httpErr(w, err)
+		return
+	}
+	writeJSON(w, x)
+}
+
+func (a *app) removeWorker(w http.ResponseWriter, r *http.Request, user string) {
+	if !a.needWorkers(w) {
+		return
+	}
+	if err := a.workers.remove(userHash(user), r.PathValue("name")); err != nil {
+		httpErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *app) setWorker(w http.ResponseWriter, r *http.Request, user string) {
+	if !a.needWorkers(w) {
+		return
+	}
+	var in struct{ Mode, Project string }
+	if err := readJSON(r, &in); err != nil {
+		httpErr(w, err)
+		return
+	}
+	x, err := a.workers.setMode(userHash(user), r.PathValue("name"), in.Mode, in.Project)
+	if err != nil {
+		httpErr(w, err)
+		return
+	}
+	writeJSON(w, x)
+}

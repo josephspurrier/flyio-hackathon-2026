@@ -33,6 +33,12 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
 - **Controls.** Mute your mic or the agent, stop a reply (or press Esc), have
   any reply read aloud, interrupt by speaking ("Let me talk over it", for
   headphones), and pick any of Deepgram's 41 English voices and a speed.
+- **Projects that build software.** Open Projects, describe what you want,
+  and the Leader (Claude) splits it into tickets. Add up to two workers,
+  each its own Sprite, set them to take one ticket or keep going, and they
+  write the code and push it to a GitHub repo. A worker that needs you asks
+  a decision (the badge counts them); the Leader reviews finished work and
+  approves it or sends it back.
 - **No keys on the server.** Anthropic, Deepgram and Tigris are reached
   through the Sprites connector gateway, which attaches the keys.
 
@@ -108,6 +114,10 @@ What is next: [knowledgebase/backlog](knowledgebase/backlog/backlog.md).
 | `sentences.go` | Cuts the streamed reply into speakable chunks. |
 | `store.go`, `memory.go` | Conversations and memory as JSON files. |
 | `mirror.go` | Background backup to Tigris. |
+| `projects.go`, `projects_api.go` | Projects, tickets and decisions, and their routes. |
+| `leader.go` | The Leader: ticket and decision tools, no file or shell tools. |
+| `workers.go`, `sprites.go` | Creates and drives worker Sprites; the Sprites API and its local stand-in. |
+| `worker/`, `cmd/worker` | The worker program: inbox, tool loop, git push. |
 | `auth.go`, `tls.go` | Logins, limits, self-signed HTTPS. |
 | `web/` | The page (embedded in the binary). |
 | `*.sh`, `*_ab.py` | Benchmarks and checks that run on the Sprite. |

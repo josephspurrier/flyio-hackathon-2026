@@ -8,6 +8,12 @@ make test    # go vet and go test -race
 
 Every change to stored data or the turn protocol comes with a test.
 
+`TestWorkersEndToEnd` (`projects_test.go`) runs the whole projects loop
+in FAKE mode with real git: the Leader makes tickets, two local workers
+take them, a worker asks a question, the user answers, the Leader resolves
+it, and both commits land in a local bare repo. It needs `git` on the
+path.
+
 ## Locally, with no keys
 
 ```bash
@@ -22,6 +28,11 @@ kill $(lsof -ti tcp:8091 -sTCP:LISTEN)    # stop it by its port
 ```
 
 Add `MIRROR_URL=file://$(mktemp -d)` to try the backup against a folder.
+
+Projects work in FAKE mode too: workers run as goroutines under
+`DATA_DIR/fake-sprites` and push to `DATA_DIR/fake-repo.git`. Tell the
+Leader "ask me ..." to open a decision, or put "ask" in a ticket's text to
+make the worker ask a question.
 
 ## On the Sprite
 

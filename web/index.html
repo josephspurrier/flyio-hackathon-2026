@@ -36,6 +36,7 @@
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z"/></symbol>
     <symbol id="i-memory" viewBox="0 0 24 24"><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V5a3 3 0 0 0-3-1zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1"/></symbol>
+    <symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="10" rx="1"/><rect x="17" y="4" width="4" height="13" rx="1"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
   </defs>
 </svg>
@@ -47,6 +48,7 @@
   </div>
   <button id="new-chat" class="new-chat"><svg><use href="#i-plus"/></svg>New conversation</button>
   <button id="open-memory" class="side-link"><svg><use href="#i-memory"/></svg>Memory<span id="memory-count" class="count"></span></button>
+  <button id="open-projects" class="side-link"><svg><use href="#i-board"/></svg>Projects<span id="projects-count" class="count"></span></button>
   <nav id="conversations" class="conversations"></nav>
   <div class="account">
     <span class="avatar" id="avatar" aria-hidden="true"></span>
@@ -141,7 +143,41 @@
   <footer><button type="button" id="memory-clear" class="btn danger">Forget everything</button></footer>
 </dialog>
 
+<dialog id="projects" class="sheet wide" aria-labelledby="projects-title">
+  <header>
+    <h2 id="projects-title">Projects</h2>
+    <select id="project-pick" aria-label="Project"></select>
+    <button type="button" class="icon-btn" id="project-delete" title="Delete this project" aria-label="Delete this project" hidden><svg><use href="#i-trash"/></svg></button>
+    <button type="button" class="icon-btn" id="projects-close" aria-label="Close"><svg><use href="#i-close"/></svg></button>
+  </header>
+  <p id="project-error" class="memory-error" hidden></p>
+  <form id="project-create" class="project-create" hidden>
+    <p class="hint">A project is a folder in the shared repository. Its Leader plans the work as tickets; workers, each on its own Sprite, write the code and push it.</p>
+    <input id="project-name" maxlength="60" placeholder="Name, such as Tic tac toe" aria-label="Project name" required autocomplete="off">
+    <textarea id="project-brief" rows="3" maxlength="2000" placeholder="What it is (optional; you can tell the Leader instead)" aria-label="Brief"></textarea>
+    <button type="submit" class="btn primary">Create</button>
+  </form>
+  <div id="project-body" class="project-body" hidden>
+    <div id="project-workers" class="workers"></div>
+    <nav id="project-tabs" class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="board">Board</button>
+      <button type="button" role="tab" data-tab="leader">Leader</button>
+      <button type="button" role="tab" data-tab="decisions">Decisions<span class="count alert"></span></button>
+    </nav>
+    <div id="project-board" class="board"></div>
+    <div id="project-decisions" class="decisions" hidden></div>
+    <div id="project-leader" class="leader" hidden>
+      <div id="leader-log" class="leader-log"></div>
+      <form id="leader-form" class="leader-form">
+        <textarea id="leader-input" rows="2" maxlength="4000" placeholder="Tell the Leader what to build" aria-label="Message to the Leader"></textarea>
+        <button type="submit" class="send" aria-label="Send"><svg><use href="#i-send"/></svg></button>
+      </form>
+    </div>
+  </div>
+</dialog>
+
 <template id="tpl-thinking"><span class="typing" aria-label="Thinking"><i></i><i></i><i></i></span></template>
 <script src="/app.js" defer></script>
+<script src="/projects.js" defer></script>
 </body>
 </html>

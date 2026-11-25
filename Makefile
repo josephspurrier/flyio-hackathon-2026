@@ -21,8 +21,12 @@ SPRITE ?= hackathon
 deploy:
 	sprite exec -s $(SPRITE) --no-stdin -- mkdir -p /home/sprite/voice
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o bin/voice-linux .
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o bin/worker-linux ./cmd/worker
 	sprite file push -s $(SPRITE) bin/voice-linux /home/sprite/voice/voice.new
-	sprite exec -s $(SPRITE) --no-stdin -- sh -c 'chmod 755 ~/voice/voice.new && mv ~/voice/voice.new ~/voice/voice && { sprite-env services restart web || echo "no service yet: run make service"; }'
+	# The worker binary, which the hub uploads to each worker Sprite it makes
+	# (ADR 0010). A worker made earlier keeps its old copy until re-added.
+	sprite file push -s $(SPRITE) bin/worker-linux /home/sprite/voice/worker.new
+	sprite exec -s $(SPRITE) --no-stdin -- sh -c 'chmod 755 ~/voice/voice.new ~/voice/worker.new && mv ~/voice/worker.new ~/voice/worker && mv ~/voice/voice.new ~/voice/voice && { sprite-env services restart web || echo "no service yet: run make service"; }'
 logs:
 	sprite exec -s $(SPRITE) --no-stdin -- tail -n 40 /.sprite/logs/services/web.log
 
@@ -33,6 +37,10 @@ GATEWAY = https://api.sprites.dev/v1/gateway
 # them with: sprite exec -- curl -s https://api.sprites.dev/v1/gateway/list
 -include sprite.mk
 SERVICE_ENV = USERS_FILE=users.txt,ADDR=:8080,MODEL=claude-sonnet-5-5,TTS_SPEED=1.35,DEEPGRAM_BASE=$(GATEWAY)/deepgram/$(DEEPGRAM_CONN),ANTHROPIC_BASE=$(GATEWAY)/anthropic/$(ANTHROPIC_CONN)
+# Workers (ADR 0010): both token files sit next to the binary on the Sprite,
+# 0600, and are never served. Without sprites.token the board works but no
+# workers can be added.
+SERVICE_ENV := $(SERVICE_ENV),SPRITES_TOKEN_FILE=/home/sprite/voice/sprites.token,GITHUB_TOKEN_FILE=/home/sprite/voice/github.token,WORKER_BIN=/home/sprite/voice/worker
 # The backup bucket, when sprite.mk names one (see mirror.go).
 ifneq ($(and $(TIGRIS_CONN),$(BUCKET)),)
 SERVICE_ENV := $(SERVICE_ENV),MIRROR_URL=$(GATEWAY)/tigris/$(TIGRIS_CONN)/$(BUCKET)

@@ -43,7 +43,16 @@ type config struct {
 	// SessionKey signs login cookies. Persisted to DataDir so a Sprite that
 	// cold-boots (which restarts this process) does not log everyone out.
 	SessionKey []byte
-	DataDir    string
+
+	// Workers (ADR 0010). Without SPRITES_TOKEN_FILE (and not FAKE) the
+	// projects board works but no workers can be added.
+	SpritesTokenFile string
+	GithubTokenFile  string
+	WorkerRepo       string
+	WorkerBin        string
+	WorkerModel      string
+	WorkerEffort     string
+	DataDir          string
 
 	// TurnLimit caps turns per user per day: every turn spends Deepgram and
 	// Anthropic credit, and the link is handed to people outside the account.
@@ -69,6 +78,15 @@ func loadConfig() config {
 		Effort:    env("EFFORT", "low"),
 		DataDir:   env("DATA_DIR", "data"),
 		TurnLimit: envInt("TURN_LIMIT", 200),
+
+		SpritesTokenFile: os.Getenv("SPRITES_TOKEN_FILE"),
+		GithubTokenFile:  os.Getenv("GITHUB_TOKEN_FILE"),
+		WorkerRepo:       env("WORKER_REPO", "josephspurrier/flyio-hackathon-worker-repo"),
+		WorkerBin:        env("WORKER_BIN", "worker"),
+		// Sonnet at medium: a worker writes code unattended, where getting
+		// it right matters more than the seconds a voice turn counts.
+		WorkerModel:  env("WORKER_MODEL", "claude-sonnet-5-5"),
+		WorkerEffort: env("WORKER_EFFORT", "medium"),
 	}
 
 	users := os.Getenv("USERS")

@@ -24,7 +24,13 @@ Every setting is an environment variable, read in `config.go` (and
 | `TTS_VOICE` | `aura-2-thalia-en` | Default voice; any of the 41 in `voices.go`. Each browser can pick its own in Settings. |
 | `TTS_SPEED` | `1.35` | Default speaking rate, 0.7 to 1.5. Each browser can pick its own. |
 | `MIRROR_URL` | empty (off) | Bucket to back conversations and memory up to: a gateway Tigris URL, or `file://<dir>` for a folder. See [ADR 0009](../decisions/0009-tigris-background-mirror.md). |
-| `FAKE` | | `1` swaps Deepgram and Claude for local stand-ins: no keys, no network. Say "search" or "remember that ..." to see those paths. |
+| `SPRITES_TOKEN_FILE` | empty (no workers) | Sprites API token, for creating and driving worker Sprites ([ADR 0010](../decisions/0010-workers-leader-projects.md)). Without it the Projects board works but workers cannot be added. |
+| `GITHUB_TOKEN_FILE` | | GitHub token copied to each worker, for pushing to `WORKER_REPO`. |
+| `WORKER_REPO` | `josephspurrier/flyio-hackathon-worker-repo` | The repository workers push to; each project is a folder in it. |
+| `WORKER_BIN` | `worker` | The worker binary (linux/amd64) the hub uploads to each new worker. `make deploy` puts it at `~/voice/worker`. |
+| `WORKER_MODEL` | `claude-sonnet-5-5` | The workers' model. The Leader uses `MODEL`. |
+| `WORKER_EFFORT` | `medium` | The workers' effort: unattended code, where being right matters more than seconds. |
+| `FAKE` | | `1` swaps Deepgram and Claude for local stand-ins: no keys, no network. Say "search" or "remember that ..." to see those paths. Projects get a scripted Leader and local workers (goroutines, a local bare repo); tell the Leader "ask me ..." for a decision, or put "ask" in a ticket for a worker question. |
 | `TLS` | | `self` serves HTTPS with a self-signed certificate, so the mic works from another computer on the network. Not needed on a Sprite. |
 
 ## `sprite.mk`
@@ -57,8 +63,9 @@ Changing anything in `SERVICE_ENV` or `sprite.mk` needs `make service`
 | Path | What |
 |---|---|
 | `~/voice/voice` | The server binary (`make deploy`). |
+| `~/voice/worker` | The worker binary, uploaded to each new worker Sprite (`make deploy`). |
 | `~/voice/users.txt` | Logins. Never committed. |
 | `~/voice/sprites.token` | Sprites API token for creating workers ([ADR 0010](../decisions/0010-workers-leader-projects.md)). 0600, never committed or mirrored. |
 | `~/voice/github.token` | GitHub token for the demo repo only, expires 2026-12-24. 0600, never committed or mirrored. |
-| `~/voice/data/` | Session key, conversations, memory. Backed up to Tigris when the mirror is on. |
+| `~/voice/data/` | Session key, conversations, memory, projects and the worker list. Backed up to Tigris when the mirror is on. |
 | `/.sprite/logs/services/web.log` | The service log (`make logs`). |

@@ -28,6 +28,10 @@ type app struct {
 	brain brain
 	store *store
 	mem   *memories
+
+	projects *projectStore
+	leader   leader
+	workers  *drivers // nil when workers are not set up
 }
 
 var loginTmpl = template.Must(template.ParseFS(webFS, "web/login.html"))
@@ -50,6 +54,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })
 	mux.Handle("GET /{$}", a.page(static, "index.html"))
 	mux.Handle("GET /app.js", a.page(static, "app.js"))
+	mux.Handle("GET /projects.js", a.page(static, "projects.js"))
 	mux.Handle("GET /style.css", http.FileServerFS(static))
 	mux.Handle("GET /api/me", a.api(a.me))
 	mux.Handle("GET /api/conversations", a.api(a.listConversations))
@@ -62,6 +67,17 @@ func (a *app) routes() http.Handler {
 	mux.Handle("POST /api/memory", a.api(a.addMemory))
 	mux.Handle("DELETE /api/memory", a.api(a.clearMemory))
 	mux.Handle("DELETE /api/memory/{id}", a.api(a.deleteMemory))
+	mux.Handle("GET /api/projects", a.api(a.listProjects))
+	mux.Handle("POST /api/projects", a.api(a.createProject))
+	mux.Handle("GET /api/projects/{id}", a.api(a.getProject))
+	mux.Handle("DELETE /api/projects/{id}", a.api(a.deleteProject))
+	mux.Handle("POST /api/projects/{id}/leader", a.api(a.leaderChat))
+	mux.Handle("POST /api/projects/{id}/decisions/{did}", a.api(a.answerDecision))
+	mux.Handle("POST /api/projects/{id}/tickets/{tid}", a.api(a.moveTicket))
+	mux.Handle("GET /api/workers", a.api(a.listWorkers))
+	mux.Handle("POST /api/workers", a.api(a.addWorker))
+	mux.Handle("POST /api/workers/{name}", a.api(a.setWorker))
+	mux.Handle("DELETE /api/workers/{name}", a.api(a.removeWorker))
 	return securityHeaders(mux)
 }
 

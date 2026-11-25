@@ -1,8 +1,11 @@
 # 0010. Projects, a Leader and Sprite workers that build software
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-24
-- Code: not started
+- Code: `projects.go` (store), `leader.go`, `workers.go` (driver and
+  dispatcher), `sprites.go` (Sprites API and the local stand-in),
+  `projects_api.go` (routes), `worker/` and `cmd/worker` (the worker
+  program), `web/projects.js`
 
 ## Context
 
@@ -45,20 +48,67 @@ SDK models projects, tickets or decisions, so that is our own state.
   - The worker program runs as a Sprites **service** (`worker`) while the
     worker is on; stopping the service is off. It keeps running whether or
     not the hub is connected.
-  - The hub hands over a ticket by writing `inbox/<ticket>.json` with
-    `fs/write`. The worker appends its events (progress, tool calls, a
-    question, done) as JSON lines to `outbox/<ticket>.jsonl` and to
-    stdout.
-  - The hub follows the service log (`services/worker/logs?duration=`) for
-    live updates and, after a restart, catches up by reading the outbox
-    with `fs/read` from the last line it stored. Nothing is lost when the
-    hub restarts or redeploys.
+  - The hub hands over a ticket by writing
+    `inbox/<unixnano>-<ticket>.json` with `fs/write` and `fs/rename`. The
+    worker takes inbox files in name order, and moves each to
+    `inbox/done/` before it reports the result, so a worker stopped
+    between the two never runs a ticket twice.
+  - The worker appends its events (started, text, tool, question, done,
+    error) as JSON lines to one file, `outbox/events.jsonl`, and to stdout.
+  - **As built, the hub polls instead of following the log:** every 2 s
+    it reads the outbox with `fs/read` and `Range: bytes=<offset>-`,
+    applies whole lines, and stores the new offset in the worker's record.
+    One path for live updates and catch-up, and nothing is lost when the
+    hub restarts or redeploys. The log follow stays an option if 2 s
+    feels slow.
   - A question is a `question` event; the ticket is blocked and the worker
     waits (single) or moves on (continuous). The answer is another inbox
     file.
   - Workers never call the hub and hold no hub credential.
   (Chosen over workers polling a public hub, and over one exec per ticket:
   see the spikes below.)
+
+- **As built, the Leader's tools** are `create_ticket`, `update_ticket`,
+  `assign_ticket`, `ask_user`, `reply_decision`, `resolve_decision`,
+  `approve_ticket` and `send_back`, and nothing else. Its instructions carry
+  the board (tickets, open decisions, workers), rebuilt every round. A
+  ticket sent back goes to any free worker, with the review notes: each
+  ticket starts from a fresh clone, so no worker has an advantage.
+- **The worker's tools** are bash (120 s), read_file, write_file,
+  edit_file, glob, grep, ask_user and finish, run by Sonnet 5.5 at medium
+  effort (`WORKER_MODEL`, `WORKER_EFFORT`), up to 60 rounds a ticket. Each
+  ticket starts from `origin/main`, reset and cleaned; `finish` commits
+  `T-n: title`, rebases on main and pushes, up to 3 tries. A question
+  saves the conversation to `state/<ticket>.json`, so the answer picks it
+  up where it stopped.
+- The worker binary is uploaded to each new worker through `exec` with the
+  file on stdin, not `fs/write` (see Evidence).
+- `FAKE=1` runs all of it locally: workers are goroutines over folders
+  (`localSprites`), the repository is a local bare one, and a scripted
+  Leader and worker model stand in for Claude.
+
+## Evidence
+
+- **Live on `hackathon`, 2026-11-24, n=1** (real Leader, a real worker
+  Sprite, the demo repo): the Leader made a ready ticket in 4 s; the new
+  worker Sprite was set up (create, 10 MB binary upload, token, service)
+  in 4 s; the ticket was picked up 6 s after turning the worker on, done
+  and pushed at 11 s, and approved by the Leader. The commit
+  (`T-1: Add hello.txt with greeting line`) is on GitHub with the one file.
+- The same run showed the Leader reading its own new ticket on the
+  refreshed board as an existing duplicate; the board's label now says it
+  includes this turn's changes.
+- `fs/write` limits, 2026-11-24: with `Content-Type:
+  application/octet-stream` up to 1.5 MB is accepted, 2 MB and up get 413;
+  with no content type, 1 MB got 400. `exec` with `stdin=true` took 9 MB
+  intact in 0.11 s. Exec answers 200 whatever the command's exit code, so
+  the upload is checked by reading the file's last byte back.
+- A new worker Sprite reaches the Anthropic gateway (200): the connector
+  works org-wide, so workers need no key.
+- `TestWorkersEndToEnd` (`go test -race`) runs the whole loop in FAKE mode
+  with real git: two workers, the third refused, single mode turning off,
+  a question, the user's answer, the Leader resolving it, the worker
+  carrying on, both commits in the repo.
 
 ## Exceptions to [0001](0001-sprites-connector-gateway.md)
 
@@ -82,7 +132,7 @@ SDK models projects, tickets or decisions, so that is our own state.
   A worker runs bash, so it can read the token; accepted because it reaches
   one repo and expires 2026-12-24.
 
-## To verify before building
+## Verified before building
 
 - ~~GitHub access~~ Verified 2026-11-24 from `hackathon`: the token reads
   the demo repo and gets 404 on any other; `git push` to `main` (1.2 s),

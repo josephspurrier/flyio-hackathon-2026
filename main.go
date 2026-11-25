@@ -39,6 +39,13 @@ func main() {
 		log.Printf("mirror: restore failed, serving from disk: %v", err)
 	}
 	app.store.mirror, app.mem.mirror = mirror, mirror
+	app.projects = newProjectStore(cfg.DataDir)
+	app.projects.mirror = mirror
+	ld := newLeader(cfg, app.projects)
+	app.leader = ld
+	if app.workers = newDrivers(cfg, app.projects, ld); app.workers != nil {
+		app.workers.mirror, ld.workers = mirror, app.workers
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
@@ -51,6 +58,9 @@ func main() {
 	if mirror != nil {
 		go mirror.run(ctx)
 		defer mirror.wait()
+	}
+	if app.workers != nil {
+		go app.workers.run(ctx)
 	}
 	go func() {
 		<-ctx.Done()

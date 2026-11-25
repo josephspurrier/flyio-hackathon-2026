@@ -1,0 +1,611 @@
+// Package worker is the program that runs on each worker Sprite (ADR 0010).
+//
+// It is a Sprites service, so it must never exit: the service manager
+// restarts anything that does. It watches inbox/ for tickets and answers
+// the hub writes there, works one at a time with a Claude tool loop in a
+// clone of the worker repo, and appends what it does as JSON lines to
+// outbox/events.jsonl, which the hub reads by byte offset. Nothing here
+// reaches the hub: the hub is private and the worker cannot call it.
+package worker
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
+)
+
+// Message is one inbox file.
+type Message struct {
+	Kind    string `json:"kind"` // ticket or answer
+	Ticket  string `json:"ticket"`
+	Folder  string `json:"folder"` // the project's folder in the repo
+	Project string `json:"project"`
+	Title   string `json:"title,omitempty"`
+	Body    string `json:"body,omitempty"`
+	Notes   string `json:"notes,omitempty"`  // the Leader's review, when sent back
+	Answer  string `json:"answer,omitempty"` // for kind answer
+}
+
+// Event is one line of the outbox.
+type Event struct {
+	At     time.Time `json:"at"`
+	Ticket string    `json:"ticket"`
+	Kind   string    `json:"kind"` // started, text, tool, question, done, error
+	Text   string    `json:"text"`
+	Commit string    `json:"commit,omitempty"`
+}
+
+type Config struct {
+	Dir     string // inbox, outbox, state and repo live here
+	RepoURL string // https://github.com/owner/name.git, or a local path in tests
+	// TokenFile holds the GitHub token, given to git through a credential
+	// helper so it never appears in a URL, a remote or a log.
+	TokenFile     string
+	AnthropicBase string
+	AnthropicKey  string // only off a Sprite; the gateway adds the key
+	Model         string
+	Effort        string
+	Fake          bool      // a scripted model: no network but git
+	Out           io.Writer // events are copied here too (the service log)
+	Poll          time.Duration
+}
+
+// Run works until ctx ends. Errors are reported as events, never returned:
+// returning would end the service, and the manager would only restart it.
+func Run(ctx context.Context, cfg Config) {
+	if cfg.Poll == 0 {
+		cfg.Poll = time.Second
+	}
+	if cfg.Out == nil {
+		cfg.Out = os.Stdout
+	}
+	w := &worker{cfg: cfg}
+	if cfg.Fake {
+		w.model = &fakeModel{}
+	} else {
+		w.model = newClaude(cfg)
+	}
+	for _, d := range []string{"inbox/done", "outbox", "state"} {
+		os.MkdirAll(filepath.Join(cfg.Dir, d), 0o700)
+	}
+	w.emit(Event{Kind: "text", Text: "worker started"})
+	t := time.NewTicker(cfg.Poll)
+	defer t.Stop()
+	for {
+		w.drain(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+type worker struct {
+	cfg   Config
+	model model
+	mu    sync.Mutex // the outbox
+}
+
+// drain handles inbox files oldest first. A file is moved to done/ only
+// once handled, so a worker stopped mid-ticket starts that ticket again
+// when it is turned back on.
+func (w *worker) drain(ctx context.Context) {
+	names, _ := filepath.Glob(filepath.Join(w.cfg.Dir, "inbox", "*.json"))
+	sort.Strings(names)
+	for _, n := range names {
+		if ctx.Err() != nil {
+			return
+		}
+		b, err := os.ReadFile(n)
+		var m Message
+		if err == nil {
+			err = json.Unmarshal(b, &m)
+		}
+		var last Event
+		if err != nil || !validTicket(m.Ticket) {
+			last = Event{Kind: "error", Ticket: m.Ticket, Text: fmt.Sprintf("bad inbox file %s: %v", filepath.Base(n), err)}
+		} else if last, err = w.handle(ctx, m); err != nil {
+			if ctx.Err() != nil {
+				return // stopped: leave the file to start again
+			}
+			last = Event{Kind: "error", Ticket: m.Ticket, Text: err.Error()}
+		}
+		// Moved before the last event goes out: the hub may stop the
+		// service the moment it reads that event, and a file still in
+		// the inbox would run the ticket again at the next start.
+		os.Rename(n, filepath.Join(w.cfg.Dir, "inbox", "done", filepath.Base(n)))
+		w.emit(last)
+	}
+}
+
+func validTicket(s string) bool {
+	if !strings.HasPrefix(s, "T-") || len(s) > 12 {
+		return false
+	}
+	for _, c := range s[2:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return len(s) > 2
+}
+
+func (w *worker) emit(e Event) {
+	if e.At.IsZero() {
+		e.At = time.Now().UTC()
+	}
+	b, _ := json.Marshal(e)
+	b = append(b, '\n')
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	f, err := os.OpenFile(filepath.Join(w.cfg.Dir, "outbox", "events.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err == nil {
+		f.Write(b)
+		f.Close()
+	}
+	w.cfg.Out.Write(b)
+}
+
+// state is a ticket paused on a question: the conversation so far and the
+// tool results of the round that asked, which go back with the answer.
+type state struct {
+	Msg      Message                            `json:"msg"`
+	Messages []anthropic.MessageParam           `json:"messages"`
+	Results  []anthropic.ContentBlockParamUnion `json:"results"`
+	AskID    string                             `json:"ask_id"`
+}
+
+func (w *worker) statePath(ticket string) string {
+	return filepath.Join(w.cfg.Dir, "state", ticket+".json")
+}
+
+// handle works one message and returns the event that ends it (done or
+// question), which the caller sends.
+func (w *worker) handle(ctx context.Context, m Message) (Event, error) {
+	repo := filepath.Join(w.cfg.Dir, "repo")
+	switch m.Kind {
+	case "ticket":
+		w.emit(Event{Kind: "started", Ticket: m.Ticket, Text: m.Title})
+		if err := w.fresh(ctx, repo); err != nil {
+			return Event{}, fmt.Errorf("git: %w", err)
+		}
+		os.MkdirAll(filepath.Join(repo, m.Folder), 0o755)
+		msgs := []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(ticketPrompt(m)))}
+		return w.loop(ctx, m, repo, msgs)
+	case "answer":
+		b, err := os.ReadFile(w.statePath(m.Ticket))
+		if err != nil {
+			return Event{}, fmt.Errorf("no paused work for %s", m.Ticket)
+		}
+		var st state
+		if err := json.Unmarshal(b, &st); err != nil {
+			return Event{}, err
+		}
+		w.emit(Event{Kind: "text", Ticket: m.Ticket, Text: "Got the answer, carrying on."})
+		res := append(st.Results, anthropic.NewToolResultBlock(st.AskID, "The answer: "+m.Answer, false))
+		msgs := append(st.Messages, anthropic.NewUserMessage(res...))
+		return w.loop(ctx, st.Msg, repo, msgs)
+	}
+	return Event{}, fmt.Errorf("unknown message kind %q", m.Kind)
+}
+
+func ticketPrompt(m Message) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Ticket %s for the project %q: %s\n\n%s\n\n", m.Ticket, m.Project, m.Title, m.Body)
+	if m.Notes != "" {
+		fmt.Fprintf(&b, "This ticket was sent back after review. The reviewer's notes:\n%s\n\nThe earlier work is already in the repo.\n\n", m.Notes)
+	}
+	fmt.Fprintf(&b, "Work in the folder %s/ of the repository (the current directory is the repository root).", m.Folder)
+	return b.String()
+}
+
+const systemPrompt = `You are a software engineer working one ticket on a Linux machine of your own. You have a clone of a git repository and the tools to read, write and edit files and run commands.
+
+Do the ticket completely, then call finish with a short summary of what you did and how to try it. Commit nothing yourself: finish commits and pushes your changes.
+
+- Stay inside the project folder the ticket names. Other folders belong to other projects.
+- Check your work: run the code or its tests before you finish.
+- If something is genuinely unclear and a wrong guess would waste the work (a product choice, not a detail you can decide), call ask_user with one specific question and stop. Otherwise make a reasonable choice and mention it in the summary.
+- Keep the code small and plain. No secrets in files.`
+
+var tools = []anthropic.ToolUnionParam{
+	tool("bash", "Run a bash command in the repository root and return its output (stdout and stderr, cut to 30,000 characters). Times out after 120 seconds. For git status or diff, tests, building and running code. Do not commit or push: finish does that.",
+		map[string]any{"command": str("The command.")}, "command"),
+	tool("read_file", "Read a text file, with line numbers. Paths are relative to the repository root.",
+		map[string]any{"path": str("The file."), "offset": num("First line, from 1."), "limit": num("Lines to read, 2000 at most.")}, "path"),
+	tool("write_file", "Create or replace a file with the given content, making its folders.",
+		map[string]any{"path": str("The file."), "content": str("The whole new content.")}, "path", "content"),
+	tool("edit_file", "Replace old_string with new_string in a file. old_string must occur exactly once unless replace_all is true.",
+		map[string]any{"path": str("The file."), "old_string": str("Exact text to replace."), "new_string": str("Its replacement."), "replace_all": map[string]any{"type": "boolean"}}, "path", "old_string", "new_string"),
+	tool("glob", "List files matching a pattern such as \"src/**/*.go\", relative to the repository root.",
+		map[string]any{"pattern": str("The pattern.")}, "pattern"),
+	tool("grep", "Search file contents with a regular expression (grep -rnE), in a folder or file.",
+		map[string]any{"pattern": str("The expression."), "path": str("Folder or file; the repository root if left out.")}, "pattern"),
+	tool("ask_user", "Ask the person who owns the project one question and stop work until they answer. Only for a real decision you cannot make yourself.",
+		map[string]any{"question": str("One specific question, with the options if there are any.")}, "question"),
+	tool("finish", "The ticket is done: commit and push the changes, and report.",
+		map[string]any{"summary": str("What you did and how to try it, in a few sentences.")}, "summary"),
+}
+
+func tool(name, desc string, props map[string]any, req ...string) anthropic.ToolUnionParam {
+	return anthropic.ToolUnionParam{OfTool: &anthropic.ToolParam{Name: name, Description: anthropic.String(desc),
+		InputSchema: anthropic.ToolInputSchemaParam{Properties: props, Required: req}}}
+}
+func str(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
+func num(d string) map[string]any { return map[string]any{"type": "integer", "description": d} }
+
+// maxRounds caps one ticket's model calls, so a confused run cannot spend
+// without end.
+const maxRounds = 60
+
+func (w *worker) loop(ctx context.Context, m Message, repo string, msgs []anthropic.MessageParam) (Event, error) {
+	for round := 0; round < maxRounds; round++ {
+		msg, err := w.model.next(ctx, msgs)
+		if err != nil {
+			return Event{}, fmt.Errorf("model: %w", err)
+		}
+		msgs = append(msgs, msg.ToParam())
+		var results []anthropic.ContentBlockParamUnion
+		askID, question, summary, finished := "", "", "", false
+		for _, block := range msg.Content {
+			switch b := block.AsAny().(type) {
+			case anthropic.TextBlock:
+				if t := strings.TrimSpace(b.Text); t != "" {
+					w.emit(Event{Kind: "text", Ticket: m.Ticket, Text: clip(t, 2000)})
+				}
+			case anthropic.ToolUseBlock:
+				var in map[string]any
+				json.Unmarshal([]byte(b.JSON.Input.Raw()), &in)
+				switch b.Name {
+				case "ask_user":
+					askID, question = b.ID, s(in, "question")
+					continue
+				case "finish":
+					finished, summary = true, s(in, "summary")
+					results = append(results, anthropic.NewToolResultBlock(b.ID, "Finished.", false))
+					continue
+				}
+				w.emit(Event{Kind: "tool", Ticket: m.Ticket, Text: clip(describe(b.Name, in), 300)})
+				out, err := runTool(ctx, repo, b.Name, in)
+				if err != nil {
+					out = "Error: " + err.Error()
+				}
+				results = append(results, anthropic.NewToolResultBlock(b.ID, out, err != nil))
+			}
+		}
+		if finished || (msg.StopReason != anthropic.StopReasonToolUse && askID == "") {
+			if summary == "" {
+				summary = lastText(msg)
+			}
+			commit, err := w.push(ctx, repo, m)
+			if err != nil {
+				return Event{}, fmt.Errorf("push: %w", err)
+			}
+			os.Remove(w.statePath(m.Ticket))
+			return Event{Kind: "done", Ticket: m.Ticket, Text: clip(summary, 2000), Commit: commit}, nil
+		}
+		if askID != "" {
+			st := state{Msg: m, Messages: msgs, Results: results, AskID: askID}
+			b, _ := json.Marshal(st)
+			if err := os.WriteFile(w.statePath(m.Ticket), b, 0o600); err != nil {
+				return Event{}, err
+			}
+			return Event{Kind: "question", Ticket: m.Ticket, Text: clip(question, 2000)}, nil
+		}
+		msgs = append(msgs, anthropic.NewUserMessage(results...))
+	}
+	return Event{}, fmt.Errorf("gave up after %d rounds", maxRounds)
+}
+
+func lastText(msg *anthropic.Message) string {
+	for i := len(msg.Content) - 1; i >= 0; i-- {
+		if t, ok := msg.Content[i].AsAny().(anthropic.TextBlock); ok && strings.TrimSpace(t.Text) != "" {
+			return t.Text
+		}
+	}
+	return "Done."
+}
+
+func s(in map[string]any, k string) string { v, _ := in[k].(string); return v }
+
+func describe(name string, in map[string]any) string {
+	switch name {
+	case "bash":
+		return "$ " + s(in, "command")
+	case "grep":
+		return "grep " + s(in, "pattern") + " " + s(in, "path")
+	case "glob":
+		return "glob " + s(in, "pattern")
+	}
+	return name + " " + s(in, "path")
+}
+
+func clip(t string, n int) string {
+	if r := []rune(t); len(r) > n {
+		return string(r[:n]) + "..."
+	}
+	return t
+}
+
+// --- the model ---
+
+type model interface {
+	next(ctx context.Context, msgs []anthropic.MessageParam) (*anthropic.Message, error)
+}
+
+type claude struct {
+	cfg    Config
+	client anthropic.Client
+}
+
+func newClaude(cfg Config) *claude {
+	opts := []option.RequestOption{option.WithBaseURL(cfg.AnthropicBase)}
+	if cfg.AnthropicKey != "" {
+		opts = append(opts, option.WithAPIKey(cfg.AnthropicKey))
+	} else {
+		// The Sprites gateway attaches the key; the SDK needs a placeholder.
+		opts = append(opts, option.WithAPIKey("sprites-gateway"), option.WithHeaderDel("x-api-key"))
+	}
+	return &claude{cfg: cfg, client: anthropic.NewClient(opts...)}
+}
+
+func (c *claude) next(ctx context.Context, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
+	// The conversation grows by a round each call: a cache breakpoint on
+	// the newest message makes each call pay only for what is new.
+	last := msgs[len(msgs)-1]
+	if u := last.OfUser; u != nil && len(u.Content) > 0 {
+		if cc := u.Content[len(u.Content)-1].GetCacheControl(); cc != nil {
+			*cc = anthropic.NewCacheControlEphemeralParam()
+		}
+	}
+	p := anthropic.MessageNewParams{
+		Model:     anthropic.Model(c.cfg.Model),
+		MaxTokens: 16000,
+		System:    []anthropic.TextBlockParam{{Text: systemPrompt}},
+		Tools:     tools,
+		Messages:  msgs,
+	}
+	if c.cfg.Effort != "" {
+		p.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(c.cfg.Effort)}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	msg, err := c.client.Messages.New(ctx, p)
+	// Drop the breakpoint again: only the newest message may carry one, or
+	// the request soon has more than the four allowed.
+	if u := last.OfUser; u != nil && len(u.Content) > 0 {
+		if cc := u.Content[len(u.Content)-1].GetCacheControl(); cc != nil {
+			*cc = anthropic.CacheControlEphemeralParam{}
+		}
+	}
+	return msg, err
+}
+
+// fakeModel writes a file named after the ticket, asks a question first
+// when the ticket says "ask", and finishes: the whole path with no key.
+type fakeModel struct{ n int }
+
+func (f *fakeModel) next(_ context.Context, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
+	f.n++
+	first := ""
+	if u := msgs[0].OfUser; u != nil && len(u.Content) > 0 && u.Content[0].OfText != nil {
+		first = u.Content[0].OfText.Text
+	}
+	ticket, folder := "T-0", "project"
+	fmt.Sscanf(first, "Ticket %s", &ticket)
+	if i := strings.LastIndex(first, "folder "); i >= 0 {
+		folder = strings.TrimSuffix(strings.Fields(first[i+7:])[0], "/")
+	}
+	asked := false
+	for _, m := range msgs {
+		if b, _ := json.Marshal(m); strings.Contains(string(b), "The answer: ") {
+			asked = true
+		}
+	}
+	var content string
+	switch {
+	case len(msgs) == 1 && strings.Contains(strings.ToLower(first), "ask"):
+		content = fmt.Sprintf(`[{"type":"text","text":"One question first."},{"type":"tool_use","id":"ask%d","name":"ask_user","input":{"question":"Blue or green?"}}]`, f.n)
+	case !hasWrite(msgs):
+		body := "Work for " + ticket
+		if asked {
+			body += " (answered)"
+		}
+		in, _ := json.Marshal(map[string]string{"path": folder + "/" + strings.ToLower(ticket) + ".md", "content": body + "\n"})
+		content = fmt.Sprintf(`[{"type":"tool_use","id":"w%d","name":"write_file","input":%s}]`, f.n, in)
+	default:
+		content = fmt.Sprintf(`[{"type":"tool_use","id":"f%d","name":"finish","input":{"summary":"Wrote %s/%s.md."}}]`, f.n, folder, strings.ToLower(ticket))
+	}
+	raw := fmt.Sprintf(`{"id":"msg_fake","type":"message","role":"assistant","model":"fake","content":%s,"stop_reason":"tool_use","usage":{"input_tokens":1,"output_tokens":1}}`, content)
+	var m anthropic.Message
+	return &m, json.Unmarshal([]byte(raw), &m)
+}
+
+func hasWrite(msgs []anthropic.MessageParam) bool {
+	for _, m := range msgs {
+		if b, _ := json.Marshal(m); strings.Contains(string(b), `"write_file"`) {
+			return true
+		}
+	}
+	return false
+}
+
+// --- tools ---
+
+const maxOut = 30000
+
+func runTool(ctx context.Context, repo, name string, in map[string]any) (string, error) {
+	path := func() (string, error) {
+		p := s(in, "path")
+		if p == "" {
+			return repo, nil
+		}
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(repo, p)
+		}
+		return filepath.Clean(p), nil
+	}
+	switch name {
+	case "bash":
+		return shell(ctx, repo, s(in, "command"), 120*time.Second)
+	case "read_file":
+		p, _ := path()
+		f, err := os.Open(p)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		off, lim := 1, 2000
+		if v, ok := in["offset"].(float64); ok && v >= 1 {
+			off = int(v)
+		}
+		if v, ok := in["limit"].(float64); ok && v >= 1 && v < 2000 {
+			lim = int(v)
+		}
+		var b strings.Builder
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 1<<20), 1<<20)
+		for n := 1; sc.Scan(); n++ {
+			if n >= off && n < off+lim {
+				fmt.Fprintf(&b, "%6d\t%s\n", n, clip(sc.Text(), 2000))
+			}
+		}
+		if b.Len() == 0 {
+			return "(empty, or no lines in that range)", nil
+		}
+		return clip(b.String(), maxOut), nil
+	case "write_file":
+		p, _ := path()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return "", err
+		}
+		c := s(in, "content")
+		return fmt.Sprintf("Wrote %d bytes to %s.", len(c), s(in, "path")), os.WriteFile(p, []byte(c), 0o644)
+	case "edit_file":
+		p, _ := path()
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return "", err
+		}
+		old, nw := s(in, "old_string"), s(in, "new_string")
+		n := strings.Count(string(b), old)
+		all, _ := in["replace_all"].(bool)
+		switch {
+		case old == "":
+			return "", errors.New("old_string is empty")
+		case n == 0:
+			return "", errors.New("old_string was not found")
+		case n > 1 && !all:
+			return "", fmt.Errorf("old_string occurs %d times: give more context or set replace_all", n)
+		}
+		return fmt.Sprintf("Replaced %d occurrence(s).", n), os.WriteFile(p, []byte(strings.ReplaceAll(string(b), old, nw)), 0o644)
+	case "glob":
+		return shell(ctx, repo, "shopt -s globstar nullglob; for f in "+s(in, "pattern")+"; do echo \"$f\"; done | head -500", 30*time.Second)
+	case "grep":
+		p, _ := path()
+		cmd := exec.CommandContext(ctx, "grep", "-rnE", "--exclude-dir=.git", "-e", s(in, "pattern"), p)
+		cmd.Dir = repo
+		out, _ := cmd.CombinedOutput()
+		if len(out) == 0 {
+			return "No matches.", nil
+		}
+		return clip(string(out), maxOut), nil
+	}
+	return "", fmt.Errorf("no tool named %s", name)
+}
+
+func shell(ctx context.Context, dir, command string, limit time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", "-c", command)
+	cmd.Dir = dir
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.CombinedOutput()
+	res := clip(string(out), maxOut)
+	if ctx.Err() == context.DeadlineExceeded {
+		return res + "\n(timed out)", nil
+	}
+	if err != nil {
+		return res + "\n(" + err.Error() + ")", nil
+	}
+	if res == "" {
+		res = "(no output)"
+	}
+	return res, nil
+}
+
+// --- git ---
+
+func (w *worker) git(ctx context.Context, dir string, args ...string) (string, error) {
+	pre := []string{"-c", "user.name=Sprite Agent worker", "-c", "user.email=worker@sprites.invalid"}
+	if w.cfg.TokenFile != "" {
+		// The helper reads the token from its file each time git asks.
+		h := fmt.Sprintf(`!f() { echo username=x-access-token; printf "password="; tr -d "\n\r " < %s; echo; }; f`, w.cfg.TokenFile)
+		pre = append(pre, "-c", "credential.helper=", "-c", "credential.helper="+h)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append(pre, args...)...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %v: %s", args[0], err, clip(strings.TrimSpace(string(out)), 500))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// fresh makes the clone match origin/main exactly, so each ticket starts
+// from what is pushed and nothing a stopped run left behind.
+func (w *worker) fresh(ctx context.Context, repo string) error {
+	if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
+		if _, err := w.git(ctx, w.cfg.Dir, "clone", w.cfg.RepoURL, "repo"); err != nil {
+			return err
+		}
+	}
+	for _, a := range [][]string{{"fetch", "origin"}, {"checkout", "-B", "main", "origin/main"}, {"reset", "--hard", "origin/main"}, {"clean", "-fdx"}} {
+		if _, err := w.git(ctx, repo, a...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// push commits everything and pushes to main, rebasing on whatever the
+// other worker pushed meanwhile. It returns the commit, or "" when there
+// was nothing to commit.
+func (w *worker) push(ctx context.Context, repo string, m Message) (string, error) {
+	if _, err := w.git(ctx, repo, "add", "-A"); err != nil {
+		return "", err
+	}
+	if st, _ := w.git(ctx, repo, "status", "--porcelain"); st == "" {
+		return "", nil
+	}
+	if _, err := w.git(ctx, repo, "commit", "-q", "-m", m.Ticket+": "+clip(m.Title, 70)); err != nil {
+		return "", err
+	}
+	var err error
+	for try := 0; try < 3; try++ {
+		if _, err = w.git(ctx, repo, "pull", "-q", "--rebase", "origin", "main"); err != nil {
+			continue
+		}
+		if _, err = w.git(ctx, repo, "push", "-q", "origin", "HEAD:main"); err == nil {
+			return w.git(ctx, repo, "rev-parse", "HEAD")
+		}
+	}
+	return "", err
+}

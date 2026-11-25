@@ -8,31 +8,24 @@ Each item names its first concrete step.
 
 ## Workers, Leader and projects ([ADR 0010](../decisions/0010-workers-leader-projects.md))
 
-- [x] **GitHub access** (done 2026-11-24): a fine-grained token for the
-  demo repo instead of the connector; push and pull requests verified.
-- [x] **Spike creating a worker** (done 2026-11-24, see the ADR): a Sprites token on `hackathon` creates
-  and destroys `worker-test`; time it.
-- [x] **Spike worker to hub** (done 2026-11-24): the private URL blocks
-  workers, so the hub drives them over the exec API instead.
-- [x] **Spike a hub restart mid-ticket** (done 2026-11-24): an exec dies
-  with its client; a service on the worker survives, so the worker is a
-  service with an inbox and an outbox.
-- [x] **Spike the inbox and outbox** (done 2026-11-24): write and rename,
-  ranged reads and live log follow all work.
 - [ ] **Network policy:** a worker's outbound traffic limited to GitHub and
-  the gateway.
-- [ ] **Store:** projects, tickets, decisions and workers as JSON under
-  `data/`, mirrored like the rest, with tests.
-- [ ] **Leader:** a persistent conversation per project with ticket and
-  decision tools.
-- [ ] **Worker:** a service that watches `inbox/`, runs the tool loop
-  (bash, read, write, edit, glob, grep), appends events to
-  `outbox/<ticket>.jsonl` and stdout, asks questions, uses git.
-- [ ] **Hub driver:** create, set up and destroy workers (2 per user),
-  write tickets and answers to the inbox, follow the log, catch up from
-  the outbox after a restart, off, single and continuous.
-- [ ] **UI:** projects, tickets by status, the Decisions badge and
-  threads, the two worker slots with their modes.
+  the gateway. First step: read the Sprites API's network policy route and
+  try it on a throwaway `worker-test`.
+- [ ] **Let a blocked worker move on.** A worker waiting on a decision
+  holds its ticket, so in continuous mode it takes nothing else until the
+  answer. The worker is free already (the question saved its state), so
+  the hub could hand it the next ticket and queue the answer behind it:
+  change `assign` in `workers.go` to skip only workers whose ticket is
+  `in_progress`, and extend `TestWorkersEndToEnd`.
+- [ ] **A bigger live run:** a 3 to 5 ticket project (a small web game) on
+  both workers in continuous mode, recording Leader turns, ticket times and
+  any send-backs into the ADR's Evidence.
+- [ ] **Live log follow** if the 2 s poll feels slow on the board:
+  `services/worker/logs?duration=30s` in a loop, the outbox poll kept for
+  catch-up.
+- [ ] **Refresh a worker's binary** after a deploy without removing it:
+  re-run the upload and restart the service from `setMode` when the hub's
+  binary is newer.
 
 ## Backup (Tigris mirror)
 

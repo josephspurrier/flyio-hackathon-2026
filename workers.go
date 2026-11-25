@@ -1,0 +1,502 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/josephspurrier/flyio-hackathon-2026/worker"
+)
+
+// The worker driver (ADR 0010): it creates each worker Sprite, copies the
+// worker program and the GitHub token onto it, turns its service on and
+// off, writes tickets and answers to its inbox, and reads its outbox by
+// byte offset into the project's tickets.
+
+// maxWorkers per user is hard-coded: each one is a Sprite and a model
+// running on its own.
+const maxWorkers = 2
+
+// Modes. Off stops the service. Single takes one ticket and turns itself
+// off; continuous keeps taking ready tickets.
+const (
+	modeOff        = "off"
+	modeSingle     = "single"
+	modeContinuous = "continuous"
+)
+
+type workerRec struct {
+	Name    string    `json:"name"`
+	Slot    int       `json:"slot"`
+	Mode    string    `json:"mode"`
+	Project string    `json:"project,omitempty"` // the project it takes tickets from
+	Ticket  string    `json:"ticket,omitempty"`  // the ticket it holds
+	State   string    `json:"state"`             // setting up, ready, error
+	Error   string    `json:"error,omitempty"`
+	Offset  int64     `json:"offset"` // how much of the outbox is read
+	Created time.Time `json:"created"`
+}
+
+const (
+	wSettingUp = "setting up"
+	wReady     = "ready"
+	wError     = "error"
+)
+
+// Paths on a worker Sprite.
+const (
+	wDir    = "/home/sprite/w"
+	wBin    = wDir + "/worker"
+	wToken  = wDir + "/github.token"
+	wOutbox = wDir + "/outbox/events.jsonl"
+)
+
+type workerConfig struct {
+	BinFile   string // the linux worker binary to copy onto each Sprite
+	TokenFile string // the GitHub token to copy
+	RepoURL   string
+	RepoWeb   string // for links to commits
+	Model     string
+	Effort    string
+	Anthropic string // the gateway URL the workers use
+}
+
+type drivers struct {
+	dir      string
+	cfg      workerConfig
+	api      spritesAPI
+	projects *projectStore
+	leader   leader
+	mirror   *mirror
+	mu       sync.Mutex // the worker files
+	kick     chan struct{}
+	poll     time.Duration
+}
+
+func (d *drivers) path(owner string) string { return filepath.Join(d.dir, owner+".json") }
+
+func (d *drivers) load(owner string) []*workerRec {
+	b, err := os.ReadFile(d.path(owner))
+	var ws []*workerRec
+	if err == nil {
+		json.Unmarshal(b, &ws)
+	}
+	return ws
+}
+
+func (d *drivers) save(owner string, ws []*workerRec) error {
+	os.MkdirAll(d.dir, 0o700)
+	b, _ := json.MarshalIndent(ws, "", " ")
+	p := d.path(owner)
+	if err := os.WriteFile(p+".tmp", b, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(p+".tmp", p); err != nil {
+		return err
+	}
+	d.mirror.mark(p)
+	return nil
+}
+
+// edit changes one owner's workers under the lock and saves them.
+func (d *drivers) edit(owner string, f func(ws []*workerRec) ([]*workerRec, error)) ([]*workerRec, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ws, err := f(d.load(owner))
+	if err != nil {
+		return ws, err
+	}
+	return ws, d.save(owner, ws)
+}
+
+func (d *drivers) list(owner string) []*workerRec {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ws := d.load(owner)
+	if ws == nil {
+		ws = []*workerRec{}
+	}
+	return ws
+}
+
+func (d *drivers) nudge() {
+	select {
+	case d.kick <- struct{}{}:
+	default:
+	}
+}
+
+// add creates a worker in the first free slot and sets it up in the
+// background; the page shows "setting up" until it is ready.
+func (d *drivers) add(owner string) (*workerRec, error) {
+	var w *workerRec
+	_, err := d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+		if len(ws) >= maxWorkers {
+			return ws, fmt.Errorf("%w: %d workers at most", errTooMany, maxWorkers)
+		}
+		slot := 1
+		for _, x := range ws {
+			if x.Slot == slot {
+				slot = 2
+			}
+		}
+		w = &workerRec{Name: fmt.Sprintf("worker-%s-%d", owner, slot), Slot: slot, Mode: modeOff, State: wSettingUp, Created: time.Now().UTC()}
+		return append(ws, w), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	go d.setup(owner, w.Name)
+	return w, nil
+}
+
+func (d *drivers) setup(owner, name string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	err := d.install(ctx, name)
+	d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+		for _, w := range ws {
+			if w.Name == name {
+				w.State, w.Error = wReady, ""
+				if err != nil {
+					w.State, w.Error = wError, err.Error()
+				}
+			}
+		}
+		return ws, nil
+	})
+	if err != nil {
+		log.Printf("workers: setting up %s: %v", name, err)
+	}
+	d.nudge()
+}
+
+func (d *drivers) install(ctx context.Context, name string) error {
+	bin, err := os.ReadFile(d.cfg.BinFile)
+	if err != nil && d.cfg.BinFile != "" {
+		return fmt.Errorf("the worker program: %w", err)
+	}
+	if err := d.api.create(ctx, name); err != nil {
+		return err
+	}
+	if err := d.api.upload(ctx, name, wBin, bin, "0755"); err != nil {
+		return err
+	}
+	env := map[string]string{"WORK_DIR": wDir, "REPO_URL": d.cfg.RepoURL, "MODEL": d.cfg.Model, "ANTHROPIC_BASE": d.cfg.Anthropic}
+	if d.cfg.Effort != "" {
+		env["EFFORT"] = d.cfg.Effort
+	}
+	if d.cfg.TokenFile != "" {
+		tok, err := os.ReadFile(d.cfg.TokenFile)
+		if err != nil {
+			return fmt.Errorf("the GitHub token: %w", err)
+		}
+		if err := d.api.write(ctx, name, wToken, bytes.TrimSpace(tok), "0600"); err != nil {
+			return err
+		}
+		env["GITHUB_TOKEN_FILE"] = wToken
+	}
+	// Creating the service starts it; it stays on only while the worker
+	// is not off.
+	if err := d.api.service(ctx, name, serviceSpec{Name: "worker", Cmd: wBin, Args: []string{}, Dir: wDir, Env: env, Needs: []string{}}); err != nil {
+		return err
+	}
+	return d.api.stop(ctx, name, "worker")
+}
+
+// remove destroys the worker's Sprite. A ticket it held goes back to ready.
+func (d *drivers) remove(owner, name string) error {
+	var gone *workerRec
+	_, err := d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+		for i, w := range ws {
+			if w.Name == name {
+				gone = w
+				return append(ws[:i:i], ws[i+1:]...), nil
+			}
+		}
+		return ws, errNoWorker
+	})
+	if err != nil {
+		return err
+	}
+	if gone.Ticket != "" && gone.Project != "" {
+		d.projects.update(owner, gone.Project, func(p *project) error {
+			if t := p.ticket(gone.Ticket); t != nil && t.Status == stInProgress {
+				t.Status, t.Assignee = stReady, ""
+				t.log("error", "Its worker was removed; back to ready.")
+			}
+			return nil
+		})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	return d.api.destroy(ctx, name)
+}
+
+var errNoWorker = errors.New("no such worker")
+
+// setMode turns a worker on (single or continuous) for a project, or off.
+func (d *drivers) setMode(owner, name, mode, projectID string) (*workerRec, error) {
+	if mode != modeOff && mode != modeSingle && mode != modeContinuous {
+		return nil, errors.New("mode is off, single or continuous")
+	}
+	if mode != modeOff {
+		if _, err := d.projects.get(owner, projectID); err != nil {
+			return nil, err
+		}
+	}
+	var w *workerRec
+	_, err := d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+		for _, x := range ws {
+			if x.Name == name {
+				w = x
+			}
+		}
+		if w == nil {
+			return ws, errNoWorker
+		}
+		if w.State != wReady {
+			return ws, errors.New("the worker is " + w.State)
+		}
+		if w.Ticket != "" && projectID != "" && projectID != w.Project {
+			return ws, errors.New("it is working on " + w.Ticket + " in another project")
+		}
+		w.Mode = mode
+		if mode != modeOff {
+			w.Project = projectID
+		}
+		return ws, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if mode == modeOff {
+		err = d.api.stop(ctx, name, "worker")
+	} else {
+		err = d.api.start(ctx, name, "worker")
+	}
+	d.nudge()
+	return w, err
+}
+
+// run is the dispatcher: every poll it reads each busy worker's outbox and
+// gives each idle worker that is on its next ticket.
+func (d *drivers) run(ctx context.Context) {
+	t := time.NewTicker(d.poll)
+	defer t.Stop()
+	for {
+		names, _ := filepath.Glob(filepath.Join(d.dir, "*.json"))
+		for _, n := range names {
+			owner := strings.TrimSuffix(filepath.Base(n), ".json")
+			if validID.MatchString(owner) {
+				d.tick(ctx, owner)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-d.kick:
+		}
+	}
+}
+
+func (d *drivers) tick(ctx context.Context, owner string) {
+	for _, w := range d.list(owner) {
+		if w.State != wReady || w.Project == "" {
+			continue
+		}
+		if err := d.follow(ctx, owner, w); err != nil {
+			log.Printf("workers: %s: %v", w.Name, err)
+		}
+	}
+	for _, w := range d.list(owner) {
+		if w.State == wReady && w.Mode != modeOff && w.Ticket == "" {
+			if err := d.assign(ctx, owner, w); err != nil {
+				log.Printf("workers: %s: %v", w.Name, err)
+			}
+		}
+	}
+}
+
+// follow reads the outbox from the stored offset and applies each whole
+// line. The offset is saved after, so a hub restart reads on from there.
+func (d *drivers) follow(ctx context.Context, owner string, w *workerRec) error {
+	b, err := d.api.read(ctx, w.Name, wOutbox, w.Offset)
+	if err != nil || len(b) == 0 {
+		return err
+	}
+	end := bytes.LastIndexByte(b, '\n')
+	if end < 0 {
+		return nil // half a line: wait for the rest
+	}
+	for _, line := range bytes.Split(b[:end], []byte("\n")) {
+		var e worker.Event
+		if json.Unmarshal(line, &e) != nil || e.Ticket == "" {
+			continue
+		}
+		d.apply(owner, w, e)
+	}
+	_, err = d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+		for _, x := range ws {
+			if x.Name == w.Name {
+				x.Offset += int64(end + 1)
+				x.Ticket, x.Mode = w.Ticket, w.Mode
+			}
+		}
+		return ws, nil
+	})
+	if w.Mode == modeOff && w.Ticket == "" {
+		d.api.stop(ctx, w.Name, "worker")
+	}
+	return err
+}
+
+// apply records one event on its ticket. A finished or failed ticket goes
+// to the Leader; a question becomes a decision for the user.
+func (d *drivers) apply(owner string, w *workerRec, e worker.Event) {
+	var tell string
+	d.projects.update(owner, w.Project, func(p *project) error {
+		t := p.ticket(e.Ticket)
+		if t == nil {
+			return errors.New("gone")
+		}
+		switch e.Kind {
+		case "started", "text", "tool":
+			t.log(e.Kind, e.Text)
+		case "question":
+			t.log("question", e.Text)
+			dc := p.addDecision(t.ID, e.Text, "worker")
+			t.Status, t.Decision = stBlocked, dc.ID
+		case "done":
+			t.log("done", e.Text)
+			t.Status, t.Summary, t.Commit, t.Notes = stReview, e.Text, e.Commit, ""
+			if w.Ticket == t.ID {
+				w.Ticket = ""
+			}
+			tell = fmt.Sprintf("%s %q is finished, by worker %d, and waits for your review.\nSummary: %s\nCommit: %s",
+				t.ID, t.Title, w.Slot, e.Text, d.commitLink(e.Commit))
+		case "error":
+			t.log("error", e.Text)
+			t.Status = stBlocked
+			if w.Ticket == t.ID {
+				w.Ticket = ""
+			}
+			tell = fmt.Sprintf("%s %q failed on worker %d: %s\nDecide what to do: change it and set it ready again, or ask the user.", t.ID, t.Title, w.Slot, e.Text)
+		}
+		return nil
+	})
+	if (e.Kind == "done" || e.Kind == "error") && w.Ticket == "" && w.Mode == modeSingle {
+		w.Mode = modeOff
+	}
+	if tell != "" && d.leader != nil {
+		go d.leader.event(owner, w.Project, tell)
+	}
+}
+
+func (d *drivers) commitLink(c string) string {
+	if c == "" {
+		return "(no changes)"
+	}
+	if d.cfg.RepoWeb != "" {
+		return d.cfg.RepoWeb + "/commit/" + c
+	}
+	return c
+}
+
+// assign gives an idle worker the next ready ticket in its project: one
+// the Leader assigned to it first, then one assigned to nobody.
+func (d *drivers) assign(ctx context.Context, owner string, w *workerRec) error {
+	var msg *worker.Message
+	_, err := d.projects.update(owner, w.Project, func(p *project) error {
+		var pick *ticket
+		for _, t := range p.Tickets {
+			if t.Status != stReady {
+				continue
+			}
+			if t.Assignee == w.Name {
+				pick = t
+				break
+			}
+			if t.Assignee == "" && pick == nil {
+				pick = t
+			}
+		}
+		if pick == nil {
+			return errNothing
+		}
+		pick.Status, pick.Assignee = stInProgress, w.Name
+		pick.log("started", fmt.Sprintf("Given to worker %d.", w.Slot))
+		msg = &worker.Message{Kind: "ticket", Ticket: pick.ID, Folder: p.Slug, Project: p.Name, Title: pick.Title, Body: pick.Body, Notes: pick.Notes}
+		return nil
+	})
+	if errors.Is(err, errNothing) || errors.Is(err, errNoProject) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := d.send(ctx, w.Name, *msg); err != nil {
+		// Not delivered: put it back for the next tick.
+		d.projects.update(owner, w.Project, func(p *project) error {
+			if t := p.ticket(msg.Ticket); t != nil {
+				t.Status, t.Assignee = stReady, ""
+			}
+			return nil
+		})
+		return err
+	}
+	_, err = d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+		for _, x := range ws {
+			if x.Name == w.Name {
+				x.Ticket = msg.Ticket
+			}
+		}
+		return ws, nil
+	})
+	return err
+}
+
+var errNothing = errors.New("nothing to do")
+
+// send writes one inbox file. Names sort by time, so the worker handles
+// them in the order they were sent.
+func (d *drivers) send(ctx context.Context, name string, m worker.Message) error {
+	b, _ := json.Marshal(m)
+	f := fmt.Sprintf("%s/inbox/%d-%s.json", wDir, time.Now().UnixNano(), m.Ticket)
+	return d.api.write(ctx, name, f, b, "0600")
+}
+
+// answer sends a resolved decision's answer to the worker holding the
+// ticket, and the ticket back to in progress. Called by the Leader.
+func (d *drivers) answer(owner, projectID, ticketID, text string) error {
+	var holder string
+	_, err := d.projects.update(owner, projectID, func(p *project) error {
+		t := p.ticket(ticketID)
+		if t == nil {
+			return fmt.Errorf("no ticket %s", ticketID)
+		}
+		holder = t.Assignee
+		if t.Status == stBlocked && holder != "" {
+			t.Status, t.Decision = stInProgress, ""
+			t.log("text", "Answer sent to the worker: "+text)
+		}
+		return nil
+	})
+	if err != nil || holder == "" {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	return d.send(ctx, holder, worker.Message{Kind: "answer", Ticket: ticketID, Answer: text})
+}
