@@ -839,7 +839,10 @@ $("memory-clear").addEventListener("click", async () => {
 
 // ---- start ----
 
-(async function init() {
+// init waits for DOMContentLoaded, which comes after every deferred script
+// has run: projects.js (loaded after this file) declares projectId and the
+// functions init and renderPlaceholder call, so running earlier throws.
+async function init() {
   renderVoice();
   updateSend();
   try {
@@ -858,4 +861,5 @@ $("memory-clear").addEventListener("click", async () => {
   else if (m && conversations.some((c) => c.id === m[1])) openConversation(m[1]);
   else showEmpty(true);
   if (matchMedia("(min-width: 821px)").matches) el.input.focus();
-})();
+}
+document.addEventListener("DOMContentLoaded", init);
