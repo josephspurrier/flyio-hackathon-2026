@@ -420,6 +420,17 @@ async function loadList() {
   document.title = (cur ? cur.title + " · " : "") + "Sprite Agent";
 }
 
+// go records a move to another place (a conversation, a project's tab, a
+// worker) as a history entry, so Back and Forward step through them; the
+// hashchange they fire runs route, which opens the place again and calls
+// go with the address already there, a no-op. "" is a new conversation.
+// replace is for a correction (an address that names nothing), which
+// must not leave an entry that Back would land on and be corrected again.
+function go(hash, replace) {
+  if (location.hash === hash) return;
+  history[replace ? "replaceState" : "pushState"](null, "", hash || location.pathname);
+}
+
 async function openConversation(id) {
   leaveProject();
   closeDrawer();
@@ -427,12 +438,12 @@ async function openConversation(id) {
   stopReply();
   convId = id;
   renderPlaceholder();
-  history.replaceState(null, "", "#/c/" + id);
+  go("#/c/" + id);
   renderList();
   el.log.textContent = "";
   try {
     const res = await api("/api/conversations/" + id);
-    if (!res.ok) { newConversation(); return; }
+    if (!res.ok) { newConversation(true); return; }
     const c = await res.json();
     if (convId !== id) return;
     el.title.textContent = c.title;
@@ -443,13 +454,13 @@ async function openConversation(id) {
   }
 }
 
-function newConversation() {
+function newConversation(replace) {
   leaveProject();
   closeDrawer();
   stopReply();
   convId = "";
   renderPlaceholder();
-  history.replaceState(null, "", location.pathname);
+  go("", replace);
   el.log.textContent = "";
   showEmpty(true);
   el.title.textContent = "New conversation";
@@ -461,7 +472,7 @@ function newConversation() {
 async function deleteConversation(c) {
   if (!confirm(`Delete "${c.title}"? This can't be undone.`)) return;
   await api("/api/conversations/" + c.id, { method: "DELETE" });
-  if (c.id === convId) newConversation();
+  if (c.id === convId) newConversation(true); // the deleted one leaves no entry to go back to
   loadList();
 }
 
@@ -840,7 +851,7 @@ el.menu.addEventListener("click", () => {
   el.menu.setAttribute("aria-expanded", "true");
 });
 el.scrim.addEventListener("click", closeDrawer);
-el.newChat.addEventListener("click", newConversation);
+el.newChat.addEventListener("click", () => newConversation());
 
 // ---- memory ----
 
@@ -926,8 +937,8 @@ async function init() {
   await loadList();
   loadMemory();
   route();
-  // The page's own moves use replaceState, which fires nothing; this is
-  // for the back button, a pasted link and an edited address.
+  // The page's own moves push history entries (go), which fire nothing;
+  // this is for Back and Forward, a pasted link and an edited address.
   addEventListener("hashchange", route);
   if (matchMedia("(min-width: 821px)").matches) el.input.focus();
 }
@@ -940,7 +951,7 @@ function route() {
   else if (openProjectFromHash()) {}
   else if (openWorkerFromHash()) {}
   else if (m && conversations.some((c) => c.id === m[1])) openConversation(m[1]);
-  else if (convId || projectId || view) newConversation();
+  else if (convId || projectId || view) newConversation(true);
   else showEmpty(true);
 }
 document.addEventListener("DOMContentLoaded", init);

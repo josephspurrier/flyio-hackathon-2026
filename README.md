@@ -48,7 +48,26 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   own checkout (after the ticket it is on) and reads aloud. It commits and
   pushes from a chat only when you ask. A worker that needs you asks
   a decision (the badge counts them); the Leader reviews finished work and
-  approves it or sends it back.
+  approves it or sends it back. A project's views are Leader, Board and
+  Decisions, and the browser's Back and Forward move between them.
+- **Priority by drag and drop.** Drag a card on the board to reorder it or
+  move it to another column (touch: hold, then drag; keyboard: Alt+Up and
+  Alt+Down). The card lifts, its old place stays as a faded outline, a
+  slot opens where it will land and the other cards slide aside. Columns
+  it cannot go to dim. The order is the priority: a worker takes its
+  ready tickets top first. The Leader reorders too (`prioritize`).
+- **A worker you can watch and stop.** Its page shows each ticket as an
+  "Assigned" card, each step with its tool (Bash, Read, Write, Edit,
+  Grep, Glob, Git push), a step still going as "Running…", and under the
+  work a Working line with the time and the tokens spent, the way Claude
+  Code shows it. Stop ends the run at once, the running command included;
+  a stopped ticket goes to blocked and the worker turns off. A worker that
+  does not answer a Stop within 45 s is restarted. Done cards show the
+  tokens the run spent.
+- **Workers stay awake while they work.** A Sprite pauses about 30 s
+  after its last activity, and running commands and model calls do not
+  count. Each run holds its worker Sprite up with the Sprites Tasks API,
+  and the hub holds its own Sprite up while any worker is busy.
 - **The Leader offers to start workers.** When tickets are ready and no
   worker is on, the Leader ends its reply with "Shall I start worker 1?"
   (or asks you to add one); say yes and it turns the worker on
@@ -59,8 +78,9 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   takes a written answer, and "Chat with the Leader about this" opens the
   project's chat with a message naming the decision, so you can talk it
   over; the Leader resolves it once you agree.
-- **Editable project description.** The pencil beside a project's views
-  edits it; the Leader gets an Update in its chat and each worker on the
+- **Editable project name and description.** The pencil beside a
+  project's views edits both; a new name is an Update for the Leader. For a
+  new description the Leader gets an Update in its chat and each worker on the
   project a line on its page, and both work from the new one (no reply
   is asked for).
 - **Markdown everywhere.** Replies in conversations, from the Leader and

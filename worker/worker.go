@@ -22,6 +22,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -50,10 +52,13 @@ type Event struct {
 	At     time.Time `json:"at"`
 	Ticket string    `json:"ticket"`
 	Chat   string    `json:"chat,omitempty"` // set on a chat's events instead of Ticket
-	Kind   string    `json:"kind"`           // started, text, tool, result, question, done, replied, error
+	Kind   string    `json:"kind"`           // started, text, tool, result, usage, question, done, replied, stopped, error
 	Text   string    `json:"text"`
 	Commit string    `json:"commit,omitempty"`
 	Failed bool      `json:"failed,omitempty"` // for result: the step failed
+	// Tokens, on usage (sent after each model round), is the output tokens
+	// this run has spent so far: the page shows it while the worker works.
+	Tokens int64 `json:"tokens,omitempty"`
 	// Options are a question's choices, shown to the user as buttons.
 	Options []string `json:"options,omitempty"`
 }
@@ -126,6 +131,10 @@ func (w *worker) drain(ctx context.Context) {
 			err = json.Unmarshal(b, &m)
 		}
 		var last Event
+		id := m.Ticket
+		if m.Kind == "chat" {
+			id = m.Chat
+		}
 		valid := validTicket(m.Ticket)
 		if m.Kind == "chat" {
 			valid = validID("c-", m.Chat)
@@ -135,11 +144,23 @@ func (w *worker) drain(ctx context.Context) {
 		}
 		if err != nil || !valid {
 			last = Event{Kind: "error", Ticket: m.Ticket, Chat: m.Chat, Text: fmt.Sprintf("bad inbox file %s: %v", filepath.Base(n), err)}
-		} else if last, err = w.handle(ctx, m); err != nil {
-			if ctx.Err() != nil {
-				return // stopped: leave the file to start again
+		} else if w.stopAsked(id) {
+			// Stopped before it began: after a restart of a hung worker.
+			last = Event{Kind: "stopped", Ticket: m.Ticket, Chat: m.Chat, Text: "Stopped by the user."}
+		} else {
+			mctx, cancel := context.WithCancel(ctx)
+			Hold(mctx, "worker-run")
+			stopped := w.watchStop(mctx, cancel, id)
+			last, err = w.handle(mctx, m)
+			cancel()
+			switch {
+			case ctx.Err() != nil:
+				return // the service stopped: leave the file to start again
+			case stopped():
+				last = Event{Kind: "stopped", Ticket: m.Ticket, Chat: m.Chat, Text: "Stopped by the user."}
+			case err != nil:
+				last = Event{Kind: "error", Ticket: m.Ticket, Chat: m.Chat, Text: err.Error()}
 			}
-			last = Event{Kind: "error", Ticket: m.Ticket, Chat: m.Chat, Text: err.Error()}
 		}
 		// Moved before the last event goes out: the hub may stop the
 		// service the moment it reads that event, and a file still in
@@ -147,6 +168,46 @@ func (w *worker) drain(ctx context.Context) {
 		os.Rename(n, filepath.Join(w.cfg.Dir, "inbox", "done", filepath.Base(n)))
 		w.emit(last)
 	}
+}
+
+// The user stops a run from the app: the hub writes inbox/stop holding the
+// ticket or chat to stop (a name drain does not take for a message, it
+// ends in .json). While a message runs, watchStop looks for it every poll
+// and cancels the run: the model call and any command in flight end, and
+// the message ends as stopped. A stop naming another message is stale (it
+// came as that one finished) and is dropped.
+
+func (w *worker) stopPath() string { return filepath.Join(w.cfg.Dir, "inbox", "stop") }
+
+// stopAsked reports whether a stop names id, and removes the file.
+func (w *worker) stopAsked(id string) bool {
+	b, err := os.ReadFile(w.stopPath())
+	if err != nil {
+		return false
+	}
+	os.Remove(w.stopPath())
+	return strings.TrimSpace(string(b)) == id
+}
+
+func (w *worker) watchStop(ctx context.Context, cancel context.CancelFunc, id string) func() bool {
+	var hit atomic.Bool
+	go func() {
+		t := time.NewTicker(w.cfg.Poll)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if w.stopAsked(id) {
+					hit.Store(true)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return hit.Load
 }
 
 func validTicket(s string) bool { return validID("T-", s) }
@@ -294,11 +355,14 @@ func num(d string) map[string]any { return map[string]any{"type": "integer", "de
 const maxRounds = 60
 
 func (w *worker) loop(ctx context.Context, m Message, repo string, msgs []anthropic.MessageParam) (Event, error) {
+	var spent int64
 	for round := 0; round < maxRounds; round++ {
 		msg, err := w.model.next(ctx, false, msgs)
 		if err != nil {
 			return Event{}, fmt.Errorf("model: %w", err)
 		}
+		spent += msg.Usage.OutputTokens
+		w.emit(Event{Kind: "usage", Ticket: m.Ticket, Tokens: spent})
 		msgs = append(msgs, msg.ToParam())
 		var results []anthropic.ContentBlockParamUnion
 		askID, question, summary, finished := "", "", "", false
@@ -467,11 +531,14 @@ func (w *worker) chat(ctx context.Context, m Message, repo string) (Event, error
 	text = briefNote(st.Brief, m.Brief) + text
 	st.Brief = m.Brief
 	msgs = append(msgs, anthropic.NewUserMessage(anthropic.NewTextBlock(text)))
+	var spent int64
 	for round := 0; round < chatRounds; round++ {
 		msg, err := w.model.next(ctx, true, msgs)
 		if err != nil {
 			return Event{}, fmt.Errorf("model: %w", err)
 		}
+		spent += msg.Usage.OutputTokens
+		w.emit(Event{Kind: "usage", Chat: m.Chat, Tokens: spent})
 		msgs = append(msgs, msg.ToParam())
 		var results []anthropic.ContentBlockParamUnion
 		for _, block := range msg.Content {
@@ -648,7 +715,12 @@ func (f *fakeModel) chat(msgs []anthropic.MessageParam) (*anthropic.Message, err
 		in, _ := json.Marshal([]map[string]string{{"type": "text", "text": "You said: " + said + ". The repository is listed above."}})
 		content, stop = string(in), "end_turn"
 	} else {
-		content, stop = fmt.Sprintf(`[{"type":"tool_use","id":"c%d","name":"bash","input":{"command":"ls"}}]`, f.n), "tool_use"
+		// "sleep" runs a long command, for testing Stop.
+		cmd := "ls"
+		if strings.Contains(said, "sleep") {
+			cmd = "sleep 59.71 & sleep 59.71"
+		}
+		content, stop = fmt.Sprintf(`[{"type":"tool_use","id":"c%d","name":"bash","input":{"command":%q}}]`, f.n, cmd), "tool_use"
 	}
 	raw := fmt.Sprintf(`{"id":"msg_fake","type":"message","role":"assistant","model":"fake","content":%s,"stop_reason":%q,"usage":{"input_tokens":1,"output_tokens":1}}`, content, stop)
 	var m anthropic.Message
@@ -753,6 +825,10 @@ func shell(ctx context.Context, dir, command string, limit time.Duration) (strin
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", "-c", command)
 	cmd.Dir = dir
+	// Its own process group, killed whole: a stop or a timeout also ends
+	// what the command started in the background (go get ... &).
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
 	out, err := cmd.CombinedOutput()
 	res := clip(string(out), maxOut)

@@ -105,9 +105,9 @@ const STATE = `(() => { const $ = (id) => document.getElementById(id); const sho
   title: $("title")?.textContent || "", msgs: $("log")?.childElementCount || 0, empty: shown("empty"),
   nav: shown("project-nav"), board: shown("project-board"), decisions: shown("project-decisions"), create: shown("project-create"),
   composer: shown("composer-wrap"), columns: document.querySelectorAll("#project-board .column").length, chips: document.querySelectorAll("#log .lacts .chip").length,
-  placeholder: $("input")?.placeholder || "", hash: location.hash,
+  placeholder: $("input")?.placeholder || "", hash: location.hash, leaderTab: document.querySelector("#project-nav [data-view=chat]")?.textContent || "",
   workers: $("workers-list")?.innerText || "", wbar: shown("worker-menu-anchor"), nested: document.querySelectorAll("#projects-list .conv.sub").length,
-  log: $("log")?.innerText || "", readable: document.querySelectorAll("#log .msg.bot .actions").length, tickets: document.querySelectorAll("#log .msg.user .from").length,
+  log: $("log")?.innerText || "", readable: document.querySelectorAll("#log .msg.bot .actions").length, tickets: document.querySelectorAll("#log .msg.wticket").length, tools: [...document.querySelectorAll("#log .wstep-tool")].map((e) => e.textContent),
   dones: document.querySelectorAll("#log .msg.wdone").length, steps: document.querySelectorAll("#log .wtools").length,
   wproject: $("worker-project")?.value || "", wmode: $("worker-mode")?.value || "", dotLinks: document.querySelectorAll("#project-dots a.wdot").length }; })()`;
 
@@ -137,10 +137,10 @@ const always = (s) => ({ "avatar has the user's initial": s.avatar === "j", "con
 for (const width of [1400, 390]) {
   await visit("home", "", (s) => ({ ...always(s), "empty state shown": s.empty, "title is New conversation": s.title === "New conversation", "no project switch": !s.nav }), width);
   await visit("conversation link", `#/c/${convId}`, (s) => ({ ...always(s), "messages loaded": s.msgs >= 2, "title is the conversation's": s.title === "hello smoke" }), width);
-  await visit("project chat", `#/p/${proj.id}/chat`, (s) => ({ ...always(s), "title is the project's": s.title === "Smoke project", "project switch shown": s.nav, "Leader chat loaded": s.msgs >= 2, "action chips shown": s.chips >= 1, "composer talks to the Leader": s.placeholder.includes("Leader") }), width);
+  await visit("project chat", `#/p/${proj.id}/chat`, (s) => ({ ...always(s), "title is the project's": s.title === "Smoke project", "project switch shown": s.nav, "the first tab is Leader": s.leaderTab === "Leader", "Leader chat loaded": s.msgs >= 2, "action chips shown": s.chips >= 1, "composer talks to the Leader": s.placeholder.includes("Leader") }), width);
   await visit("project board", `#/p/${proj.id}/board`, (s) => ({ ...always(s), "board shown": s.board, "six columns": s.columns === 6, "composer shown": s.composer, "worker dots link to pages": s.dotLinks === 1 }), width);
   await visit("worker page", `#/w/${wkr.name}`, (s) => ({ ...always(s), "title is Worker 1": s.title === "Worker 1", "worker gear shown": s.wbar, "composer shown": s.composer, "composer talks to the worker": s.placeholder === "Message Worker 1",
-    "no project switch": !s.nav, "ticket shown": s.tickets >= 1, "steps shown": s.steps >= 1, "done card shown": s.dones === 1,
+    "no project switch": !s.nav, "ticket shown": s.tickets >= 1, "steps shown": s.steps >= 1, "steps name their tool": s.tools.length >= 1 && !s.tools.includes("Tool"), "done card shown": s.dones === 1,
     "project chosen": s.wproject === proj.id, "mode off after one ticket": s.wmode === "off" }), width);
   await visit("project decisions", `#/p/${proj.id}/decisions`, (s) => ({ ...always(s), "decisions shown": s.decisions }), width);
   await visit("new project", "#/p/new", (s) => ({ ...always(s), "create form shown": s.create, "composer hidden": !s.composer }), width);
@@ -442,6 +442,49 @@ await evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Esca
 await sleep(300);
 bs = await evaluate(BOARD);
 !bs.panel ? pass("Escape closes the panel") : fail("Escape left the panel open");
+// Drag and drop: reorder in a column, move to another column, and a
+// column that will not take it. Real mouse events, through CDP.
+await evaluate(`document.querySelector(".tpanel-close")?.click()`);
+await call(`/api/projects/${proj.id}/leader`, { method: "POST", headers: json, body: JSON.stringify({ text: "Second ready ticket" }) });
+let second;
+await until("the second ticket", async () => (second = (await (await call(`/api/projects/${proj.id}`)).json()).tickets.find((t) => t.title === "Second ready ticket")));
+await until("it on the board", async () => await evaluate(`!!document.querySelector('#project-board .ticket[data-id="${second.id}"]')`), 15000);
+const rect = (sel) => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r && { x: r.left + r.width / 2, y: r.top + r.height / 2, top: r.top, h: r.height }; })()`);
+const mouse = (type, x, y) => cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+async function drag(fromSel, to, shot) {
+  const f = await rect(fromSel);
+  await mouse("mousePressed", f.x, f.y);
+  for (let i = 1; i <= 12; i++) { await mouse("mouseMoved", f.x + (to.x - f.x) * i / 12, f.y + (to.y - f.y) * i / 12); await sleep(16); }
+  await sleep(250);
+  const mid = await evaluate(`({ ghost: !!document.querySelector(".drag-ghost"), slot: !!document.querySelector("#project-board .drop-slot"), source: !!document.querySelector(".ticket.drag-source"), nodrop: document.querySelectorAll(".column.no-drop").length })`);
+  if (shot && process.env.SHOTS) {
+    const { result } = await cdp("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(process.env.SHOTS, shot), Buffer.from(result.data, "base64"));
+  }
+  await mouse("mouseReleased", to.x, to.y);
+  await sleep(900);
+  return mid;
+}
+const order = async () => (await (await call(`/api/projects/${proj.id}`)).json()).tickets.filter((t) => t.status === "ready").map((t) => t.id);
+const before = await order();
+const topCard = await rect(`#project-board .ticket[data-id="${before[0]}"]`);
+let mid = await drag(`#project-board .ticket[data-id="${second.id}"]`, { x: topCard.x, y: topCard.top + 4 }, "board-drag-1400.png");
+mid.ghost && mid.slot && mid.source && mid.nodrop === 2 ? pass("mid-drag: ghost, slot, faded source, two columns refuse") : fail("mid-drag: " + JSON.stringify(mid));
+let after = await order();
+after[0] === second.id && after.length === before.length ? pass("dragged to the top of Ready: saved as first") : fail("reorder: " + JSON.stringify({ before, after }));
+const done = await evaluate(`[...document.querySelectorAll('#project-board .column.ready .ticket')].map((c) => c.dataset.id)`);
+done[0] === second.id ? pass("the board shows the new order") : fail("board order: " + JSON.stringify(done));
+const inprog = await rect("#project-board .column.in_progress .column-list");
+mid = await drag(`#project-board .ticket[data-id="${second.id}"]`, { x: inprog.x, y: inprog.top + 20 });
+after = await order();
+!mid.slot && after[0] === second.id ? pass("In progress refuses a drop; the ticket stays") : fail("refused drop: " + JSON.stringify({ mid, after }));
+const backlog = await rect("#project-board .column.backlog .column-list");
+await drag(`#project-board .ticket[data-id="${second.id}"]`, { x: backlog.x, y: backlog.top + 20 });
+const moved = (await (await call(`/api/projects/${proj.id}`)).json()).tickets.find((t) => t.id === second.id);
+moved.status === "backlog" && moved.assignee === wkr.name ? pass("dragged to Backlog: status saved, assignee kept") : fail("cross-column: " + JSON.stringify(moved));
+const clickOpen = await evaluate(`!document.querySelector(".tpanel").hidden`);
+!clickOpen ? pass("a drag does not open the panel") : fail("the drop opened the panel");
+
 await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
 await evaluate(`document.querySelector('#project-board .ticket[data-id="T-1"]').click()`);
 await sleep(400);
@@ -454,6 +497,31 @@ if (process.env.SHOTS) {
 await evaluate(`document.querySelector(".tpanel-close").click()`);
 await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 860, deviceScaleFactor: 1, mobile: false });
 pageErrors.length ? fail("board script errors: " + pageErrors.join("; ")) : pass("no script errors on the board");
+
+// Rename: the sheet sends name and description; the Leader gets an Update.
+console.log("rename and back/forward");
+await evaluate(`location.hash = "#/p/${proj.id}/chat"`);
+await sleep(1000);
+await evaluate(`(() => { document.getElementById("project-edit").click(); const n = document.getElementById("brief-name"); n.value = "Renamed smoke"; document.getElementById("brief-form").requestSubmit(); })()`);
+await sleep(900);
+let rn = await (await call(`/api/projects/${proj.id}`)).json();
+const rt = await evaluate(`document.getElementById("title").textContent`);
+rn.name === "Renamed smoke" && rt === "Renamed smoke" && rn.leader.some((p) => p.from === "event" && /renamed the project/.test(p.text)) ? pass("rename: saved, shown, the Leader told") : fail("rename: " + JSON.stringify({ name: rn.name, rt }));
+const empty = await call(`/api/projects/${proj.id}`, { method: "POST", headers: json, body: JSON.stringify({ name: "  " }) });
+empty.status === 400 ? pass("an empty name is refused") : fail("empty name: " + empty.status);
+await evaluate(`(() => { document.getElementById("project-edit").click(); document.getElementById("brief-name").value = "Smoke project"; document.getElementById("brief-form").requestSubmit(); })()`);
+await sleep(900);
+// Back and Forward step through the tabs.
+for (const v of ["board", "decisions"]) { await evaluate(`document.querySelector('[data-view="${v}"]').click()`); await sleep(500); }
+const hashes = [await evaluate("location.hash")];
+await evaluate("history.back()"); await sleep(700);
+hashes.push(await evaluate("location.hash + '|' + !document.getElementById('project-board').hidden"));
+await evaluate("history.back()"); await sleep(700);
+hashes.push(await evaluate("location.hash + '|' + document.getElementById('project-board').hidden"));
+await evaluate("history.forward()"); await sleep(700);
+hashes.push(await evaluate("location.hash + '|' + !document.getElementById('project-board').hidden"));
+const P = `#/p/${proj.id}/`;
+hashes.join() === [P + "decisions", P + "board|true", P + "chat|true", P + "board|true"].join() ? pass("Back and Forward move between tabs") : fail("history: " + JSON.stringify(hashes));
 
 // The back button and an edited address change only the hash.
 console.log("hash changes in the same page");

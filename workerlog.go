@@ -21,7 +21,7 @@ import (
 
 type wlogLine struct {
 	At      time.Time `json:"at"`
-	Kind    string    `json:"kind"` // ticket, answer, say (the user's chat), started, text, tool, result (a step's output), question, done, replied, error, clear, brief (the project's description changed)
+	Kind    string    `json:"kind"` // ticket, answer, say (the user's chat), started, text, tool, result (a step's output), question, done, replied, stopping (the user pressed Stop), stopped, error, clear, brief (the project's description changed)
 	Project string    `json:"project,omitempty"`
 	Ticket  string    `json:"ticket,omitempty"`
 	Chat    string    `json:"chat,omitempty"`  // a chat's lines carry its id instead of a ticket
@@ -29,6 +29,7 @@ type wlogLine struct {
 	Text    string    `json:"text"`
 	Commit  string    `json:"commit,omitempty"`
 	Failed  bool      `json:"failed,omitempty"` // for result: the step failed
+	Tokens  int64     `json:"tokens,omitempty"` // for the end of a run (question, done, replied, error): output tokens it spent
 }
 
 // wlogShown is how many entries the page gets; wlogMax is the size at

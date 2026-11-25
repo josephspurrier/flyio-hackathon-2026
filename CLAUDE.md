@@ -107,6 +107,11 @@ Before every commit, scan the staged diff for connection IDs, passwords,
 - Commit and push straight to `main`; no branches, no attribution lines.
 - No `rm` in commands: use fresh `mktemp -d` folders instead of cleaning up.
 - Report failures and disproven ideas plainly, with the numbers.
+- A Sprite pauses about 30 s after its last activity, and work running
+  under a service (commands, model calls, git) does not count: anything
+  long on a Sprite holds it with `worker.Hold` (the Sprites Tasks API).
+  "warm" on the dashboard mid-run, with commands and TLS timing out, is
+  this. See ADR 0010, Keeping Sprites awake.
 
 ## Measuring
 

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -166,6 +167,64 @@ func (p *project) addTicket(title, body, status string) *ticket {
 		Status: status, Updated: time.Now().UTC()}
 	p.Tickets = append(p.Tickets, t)
 	return t
+}
+
+// place moves a ticket to just before another (before) or just after one
+// (after), or to the end with neither. The order of Tickets is the
+// priority: a worker takes its ready tickets top first, and the board
+// shows each column in this order.
+func (p *project) place(id, before, after string) error {
+	i := slices.IndexFunc(p.Tickets, func(t *ticket) bool { return t.ID == id })
+	if i < 0 {
+		return fmt.Errorf("no ticket %s", id)
+	}
+	for _, o := range []string{before, after} {
+		if o != "" && p.ticket(o) == nil {
+			return fmt.Errorf("no ticket %s", o)
+		}
+	}
+	if id == before || id == after {
+		return nil
+	}
+	t := p.Tickets[i]
+	rest := slices.Delete(slices.Clone(p.Tickets), i, i+1)
+	at := len(rest)
+	for j, x := range rest {
+		if x.ID == before {
+			at = j
+			break
+		}
+		if x.ID == after {
+			at = j + 1
+			break
+		}
+	}
+	p.Tickets = slices.Insert(rest, at, t)
+	return nil
+}
+
+// prioritize puts the given tickets first, in the given order; the rest
+// keep their order after them.
+func (p *project) prioritize(ids []string) error {
+	var top []*ticket
+	seen := map[string]bool{}
+	for _, id := range ids {
+		t := p.ticket(id)
+		if t == nil {
+			return fmt.Errorf("no ticket %s", id)
+		}
+		if !seen[id] {
+			seen[id] = true
+			top = append(top, t)
+		}
+	}
+	for _, t := range p.Tickets {
+		if !seen[t.ID] {
+			top = append(top, t)
+		}
+	}
+	p.Tickets = top
+	return nil
 }
 
 func (p *project) addDecision(ticketID, question, from string, options []string) *decision {

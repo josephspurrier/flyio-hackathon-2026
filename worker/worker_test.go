@@ -47,7 +47,7 @@ func events(t *testing.T, dir string, want int) []Event {
 			for sc.Scan() {
 				var e Event
 				json.Unmarshal(sc.Bytes(), &e)
-				if e.Kind == "done" || e.Kind == "question" || e.Kind == "replied" || e.Kind == "error" {
+				if e.Kind == "done" || e.Kind == "question" || e.Kind == "replied" || e.Kind == "error" || e.Kind == "stopped" {
 					out = append(out, e)
 				}
 			}
@@ -62,6 +62,7 @@ func events(t *testing.T, dir string, want int) []Event {
 
 func put(t *testing.T, dir, name string, m Message) {
 	b, _ := json.Marshal(m)
+	os.MkdirAll(filepath.Join(dir, "inbox"), 0o700) // Run may not have made it yet
 	os.WriteFile(filepath.Join(dir, "inbox", name+".tmp"), b, 0o600)
 	os.Rename(filepath.Join(dir, "inbox", name+".tmp"), filepath.Join(dir, "inbox", name))
 }
@@ -147,6 +148,50 @@ func TestWorkerChat(t *testing.T) {
 	sb, _ := os.ReadFile(filepath.Join(dir, "state", "chat.json"))
 	if json.Unmarshal(sb, &st); len(st.Turns) != 2 {
 		t.Fatalf("remembered %d turns", len(st.Turns))
+	}
+}
+
+// TestStop: a stop file naming the running message cancels it, killing the
+// command and what it started in the background, and the message ends as
+// stopped; one naming another message is dropped; one naming a message not
+// started yet (a hung worker restarted) ends it without running it.
+func TestStop(t *testing.T) {
+	bare, dir := bareRepo(t), t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		Run(ctx, Config{Dir: dir, RepoURL: bare, Fake: true, Out: io.Discard, Poll: 20 * time.Millisecond})
+	}()
+	stop := filepath.Join(dir, "inbox", "stop")
+	put(t, dir, "1-c-1.json", Message{Kind: "chat", Chat: "c-1", Text: "please sleep"})
+	// Wait until the command is running (the clone before it can be slow).
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if b, _ := os.ReadFile(filepath.Join(dir, "outbox", "events.jsonl")); strings.Contains(string(b), "sleep 59.71") {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("the command never started: %s", b)
+		}
+	}
+	os.WriteFile(stop, []byte("c-9"), 0o600) // stale: another message
+	time.Sleep(200 * time.Millisecond)
+	if _, err := os.Stat(stop); err == nil {
+		t.Fatal("a stale stop was not dropped")
+	}
+	start := time.Now()
+	os.WriteFile(stop, []byte("c-1"), 0o600)
+	ev := events(t, dir, 1)
+	if len(ev) != 1 || ev[0].Kind != "stopped" || ev[0].Chat != "c-1" || time.Since(start) > 10*time.Second {
+		t.Fatalf("got %+v after %v", ev, time.Since(start))
+	}
+	time.Sleep(300 * time.Millisecond)
+	if out, _ := exec.Command("pgrep", "-f", "sleep 59.71").Output(); len(out) > 0 {
+		t.Fatalf("the command's children survived the stop: %s", out)
+	}
+	os.WriteFile(stop, []byte("c-2"), 0o600)
+	put(t, dir, "2-c-2.json", Message{Kind: "chat", Chat: "c-2", Text: "hello"})
+	ev = events(t, dir, 2)
+	if len(ev) != 2 || ev[1].Kind != "stopped" || ev[1].Chat != "c-2" {
+		t.Fatalf("a stop before the start: %+v", ev)
 	}
 }
 

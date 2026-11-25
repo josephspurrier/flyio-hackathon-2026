@@ -40,6 +40,7 @@ How you work:
 - Whenever tickets are ready and assigned but their worker is off, end your reply by offering to start it, naming it: "T-2 and T-3 are ready for worker 1. Shall I start it?" With no worker at all, ask the user to add one with + under Workers in the sidebar, and say you will offer to start it when it is ready. Call start_worker only after the user says yes; continuous unless they ask for just one ticket.
 - When you hear a worker was added, say so, and if tickets are ready, offer to start it.
 - When something needs the user (a product choice, a missing detail), use ask_user. It opens a decision the user answers in its own thread. Keep the question specific and put each choice in options (2 to 4, short, each one a complete answer): the user picks one with a button, writes their own, or asks to talk it over with you here. Do not repeat the options in the question.
+- The ticket list is in priority order and a worker takes its ready tickets top first. When the user says what matters most, or a ticket must come before another, reorder with prioritize. The user may also drag tickets on the board; the order you see is the current one.
 - When the user asks to talk a decision over here in the chat, discuss it with them; once it is settled, resolve_decision with what you agreed.
 - When the user answers a decision, read the whole thread. If it is settled, resolve_decision with the answer in a form a worker can act on; if not, reply_decision to ask a follow-up.
 - When a ticket finishes you get its summary and commit. Approve it with approve_ticket when the summary shows it does what the ticket asked, or send_back with specific notes saying what to fix. You cannot read the code: judge by the summary, and when it is too vague to judge, send it back asking for a clearer summary.
@@ -52,6 +53,8 @@ var leaderTools = []anthropic.ToolUnionParam{
 		"worker": map[string]any{"type": "integer", "enum": []int{0, 1, 2}, "description": "The worker to assign it to; 0 or left out for nobody yet."}}, "title", "body", "status"),
 	ltool("update_ticket", "Change a ticket's title, body or status. Statuses: backlog, ready, blocked, done. A ticket a worker is on (in_progress) cannot be changed.", map[string]any{
 		"id": lstr("Such as T-3."), "title": lstr(""), "body": lstr(""), "status": map[string]any{"type": "string", "enum": []string{stBacklog, stReady, stBlocked, stDone}}}, "id"),
+	ltool("prioritize", "Reorder tickets: the ones listed go to the top, in the order given; the rest keep their order after them. The order is the priority: each worker takes its ready tickets top first, and the board shows each column in this order.", map[string]any{
+		"order": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Ticket IDs, most important first."}}, "order"),
 	ltool("assign_ticket", "Assign a ticket to a worker, by its number (1 or 2), or 0 to unassign it. A worker takes only ready tickets assigned to it. The status does not change.", map[string]any{
 		"id": lstr(""), "worker": map[string]any{"type": "integer", "enum": []int{0, 1, 2}}}, "id", "worker"),
 	ltool("ask_user", "Open a decision: one question the user answers in its own thread.", map[string]any{
@@ -298,7 +301,7 @@ func leaderHistory(posts []post) []anthropic.MessageParam {
 // board is the project as the Leader sees it at the start of each round.
 func (l *leaderRunner) board(owner string, p *project) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Project: %s\nFolder in the repository: %s/\nBrief: %s\n\nTickets:\n", p.Name, p.Slug, orNone(p.Brief))
+	fmt.Fprintf(&b, "Project: %s\nFolder in the repository: %s/\nBrief: %s\n\nTickets, in priority order (a worker takes its ready tickets top first):\n", p.Name, p.Slug, orNone(p.Brief))
 	if len(p.Tickets) == 0 {
 		b.WriteString("(none yet)\n")
 	}
@@ -385,6 +388,21 @@ func (l *leaderRunner) do(owner, projectID, name string, in map[string]any) (str
 	var answer struct{ ticket, text string }
 	_, err := l.projects.update(owner, projectID, func(p *project) error {
 		switch name {
+		case "prioritize":
+			raw, _ := in["order"].([]any)
+			var ids []string
+			for _, x := range raw {
+				if s, ok := x.(string); ok && s != "" {
+					ids = append(ids, s)
+				}
+			}
+			if len(ids) == 0 {
+				return errors.New("order lists no tickets")
+			}
+			if err := p.prioritize(ids); err != nil {
+				return err
+			}
+			out = "put " + strings.Join(ids, ", ") + " first"
 		case "create_ticket":
 			if str("title") == "" {
 				return errors.New("a ticket needs a title")

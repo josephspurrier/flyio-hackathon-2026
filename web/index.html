@@ -81,11 +81,11 @@
     <h1 id="title" class="title">New conversation</h1>
     <span id="project-dots" class="wdots" hidden></span>
     <nav id="project-nav" class="seg" aria-label="Project views" hidden>
-      <a href="#" data-view="chat">Chat</a>
+      <a href="#" data-view="chat">Leader</a>
       <a href="#" data-view="board">Board</a>
       <a href="#" data-view="decisions">Decisions<span class="count alert"></span></a>
     </nav>
-    <button type="button" class="icon-btn" id="project-edit" title="Edit the description" aria-label="Edit the description" hidden><svg><use href="#i-edit"/></svg></button>
+    <button type="button" class="icon-btn" id="project-edit" title="Edit the name and description" aria-label="Edit the project" hidden><svg><use href="#i-edit"/></svg></button>
     <button type="button" class="icon-btn" id="project-delete" title="Delete this project" aria-label="Delete this project" hidden><svg><use href="#i-trash"/></svg></button>
     <span id="worker-state" class="wstate" hidden></span>
     <div id="worker-menu-anchor" class="menu-anchor" hidden>
@@ -221,11 +221,14 @@
 
 <dialog id="brief-sheet" class="sheet" aria-labelledby="brief-title">
   <header>
-    <h2 id="brief-title">Project description</h2>
+    <h2 id="brief-title">Edit project</h2>
     <button type="button" class="icon-btn" id="brief-close" aria-label="Close"><svg><use href="#i-close"/></svg></button>
   </header>
-  <p class="hint">The Leader and this project's workers are told about the change. They don't reply to it; it guides their next work.</p>
+  <p class="hint">The Leader (and, for the description, this project's workers) is told about the change. They don't reply to it; it guides their next work. The project's folder in the repository keeps its first name.</p>
   <form id="brief-form" class="brief-form">
+    <label class="field-label" for="brief-name">Name</label>
+    <input id="brief-name" maxlength="80" required autocomplete="off">
+    <label class="field-label" for="brief-text">Description</label>
     <textarea id="brief-text" rows="6" maxlength="4000" aria-label="Description" placeholder="What the project is"></textarea>
     <p id="brief-error" class="memory-error" hidden></p>
     <footer><button type="button" class="btn" id="brief-cancel">Cancel</button><button type="submit" class="btn primary">Save</button></footer>

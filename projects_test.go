@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/josephspurrier/flyio-hackathon-2026/worker"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -360,5 +361,81 @@ func TestBriefChanged(t *testing.T) {
 	}
 	if h := d.history(owner, "w2"); len(h) != 0 {
 		t.Fatalf("w2 told: %+v", h)
+	}
+}
+
+func TestTicketOrder(t *testing.T) {
+	p := &project{}
+	for _, s := range []string{"a", "b", "c", "d"} {
+		p.addTicket(s, "", stReady)
+	}
+	ids := func() string {
+		var o []string
+		for _, t := range p.Tickets {
+			o = append(o, t.ID)
+		}
+		return strings.Join(o, " ")
+	}
+	steps := []struct {
+		id, before, after, want string
+	}{
+		{"T-4", "T-1", "", "T-4 T-1 T-2 T-3"},
+		{"T-4", "", "T-3", "T-1 T-2 T-3 T-4"},
+		{"T-1", "", "T-2", "T-2 T-1 T-3 T-4"},
+		{"T-3", "T-3", "", "T-2 T-1 T-3 T-4"},
+		{"T-2", "", "", "T-1 T-3 T-4 T-2"},
+	}
+	for _, s := range steps {
+		if err := p.place(s.id, s.before, s.after); err != nil || ids() != s.want {
+			t.Fatalf("place %+v: %v, %s", s, err, ids())
+		}
+	}
+	if err := p.place("T-1", "T-9", ""); err == nil || ids() != "T-1 T-3 T-4 T-2" {
+		t.Fatalf("an unknown ticket moved it: %v %s", err, ids())
+	}
+	if err := p.prioritize([]string{"T-2", "T-4"}); err != nil || ids() != "T-2 T-4 T-1 T-3" {
+		t.Fatalf("prioritize: %v %s", err, ids())
+	}
+	if err := p.prioritize([]string{"T-9"}); err == nil || ids() != "T-2 T-4 T-1 T-3" {
+		t.Fatalf("prioritize unknown: %v %s", err, ids())
+	}
+}
+
+// Stop: refused when the worker is idle; otherwise a stop file naming the
+// run in hand. The stopped event blocks the ticket, turns the worker off,
+// and logs the tokens the run spent.
+func TestStopRun(t *testing.T) {
+	dir := t.TempDir()
+	projects := newProjectStore(dir)
+	d := newDrivers(config{Fake: true, DataDir: dir}, projects, nil)
+	ls := d.api.(*localSprites)
+	owner := "0123456789abcdef"
+	ls.create(context.Background(), "w1")
+	p, _ := projects.create(owner, "Demo", "")
+	projects.update(owner, p.ID, func(p *project) error {
+		p.addTicket("Long job", "", stInProgress)
+		return nil
+	})
+	d.save(owner, []*workerRec{{Name: "w1", Slot: 1, Mode: modeOff, State: wReady}})
+	if err := d.stopRun(owner, "w1"); err == nil {
+		t.Fatal("stopped an idle worker")
+	}
+	w := &workerRec{Name: "w1", Slot: 1, Mode: modeSingle, State: wReady, Project: p.ID, Ticket: "T-1"}
+	d.save(owner, []*workerRec{w})
+	if err := d.stopRun(owner, "w1"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(ls.file("w1", wDir+"/inbox/stop")); string(b) != "T-1" {
+		t.Fatalf("stop file %q", b)
+	}
+	d.apply(owner, w, worker.Event{Kind: "usage", Ticket: "T-1", Tokens: 3700})
+	d.apply(owner, w, worker.Event{Kind: "stopped", Ticket: "T-1", Text: "Stopped by the user."})
+	got, _ := projects.get(owner, p.ID)
+	if tk := got.ticket("T-1"); tk.Status != stBlocked || w.Ticket != "" || w.Mode != modeOff || w.Tokens != 0 {
+		t.Fatalf("after stopped: ticket %s, worker %+v", tk.Status, w)
+	}
+	h := d.history(owner, "w1")
+	if last := h[len(h)-1]; last.Kind != "stopped" || last.Tokens != 3700 {
+		t.Fatalf("log %+v", h)
 	}
 }

@@ -117,7 +117,7 @@ async function openProject(id, v) {
   }
   projectId = id;
   view = v;
-  history.replaceState(null, "", `#/p/${id}/${v}`);
+  go(`#/p/${id}/${v}`);
   pjError("");
   renderProjectList();
   renderPlaceholder();
@@ -140,7 +140,7 @@ function newProject() {
   renderList();
   el.log.textContent = "";
   view = "new";
-  history.replaceState(null, "", "#/p/new");
+  go("#/p/new");
   pjError("");
   showView();
   el.title.textContent = "New project";
@@ -265,6 +265,7 @@ function boardParts() {
   // lands on the body itself.
   bd.body.addEventListener("click", (e) => { if (e.target === bd.body && openTicket) closeTicket(); });
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && dnd.active) { e.preventDefault(); dragEnd(null); return; }
     if (e.key === "Escape" && openTicket && view === "board" && !e.target.closest?.("select")) closeTicket();
   });
   return bd;
@@ -288,6 +289,8 @@ function workerPill(name) {
 
 function renderBoard() {
   const b = boardParts();
+  // Not under a drag, nor before the server has the drop: the drop redraws.
+  if (dnd.active || dnd.saving) return;
   const workers = [...(project.workers || [])].sort((a, c) => a.slot - c.slot);
   if (boardFilter !== "all" && boardFilter !== "none" && !workers.some((w) => w.name === boardFilter)) boardFilter = "all";
   // The filter: everything, each worker's, and nobody's.
@@ -312,6 +315,7 @@ function renderBoard() {
     for (const [status, label] of COLUMNS) {
       const ts = shown.filter((t) => t.status === status);
       const col = make("section", "column " + status);
+      col.dataset.status = status;
       const h = make("h3");
       h.append(make("span", "sdot " + status), make("span", "", label), make("span", "count", String(ts.length)));
       const list = make("div", "column-list");
@@ -335,7 +339,20 @@ function ticketCard(t) {
   else if (t.notes && t.status !== "done") meta.append(make("span", "tflag", "Sent back"));
   if (t.assignee) meta.append(workerPill(t.assignee));
   card.append(meta);
-  card.addEventListener("click", () => openTicketPanel(openTicket === t.id ? "" : t.id));
+  card.addEventListener("click", () => {
+    if (dnd.justDropped) return;
+    openTicketPanel(openTicket === t.id ? "" : t.id);
+  });
+  card.addEventListener("pointerdown", (e) => dragPress(e, t, card));
+  // Alt+Up and Alt+Down move a ticket within its column, for the keyboard.
+  card.addEventListener("keydown", (e) => {
+    if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+    e.preventDefault();
+    const sib = e.key === "ArrowUp" ? card.previousElementSibling : card.nextElementSibling;
+    if (!sib?.classList.contains("ticket")) return;
+    ticketChange(t.id, e.key === "ArrowUp" ? { before: sib.dataset.id } : { after: sib.dataset.id })
+      .then(() => bd.cols.querySelector(`.ticket[data-id="${t.id}"]`)?.focus());
+  });
   return card;
 }
 
@@ -477,11 +494,212 @@ function renderTicketPanel() {
 async function ticketChange(id, body) {
   try {
     project = await post(`/api/projects/${project.id}/tickets/${id}`, body);
-    shownTicket = "";
     pjError("");
-    render();
-    loadProjects();
-  } catch (e) { pjError(e.message); shownTicket = ""; renderTicketPanel(); }
+  } catch (e) { pjError(e.message); }
+  dnd.saving = false;
+  shownTicket = "";
+  render();
+  loadProjects();
+}
+
+// ---- drag and drop ----
+//
+// A card is dragged with pointer events rather than HTML5 drag and drop:
+// that one draws its own translucent snapshot, cannot animate the other
+// cards, and does nothing on a phone. Here the card lifts into a ghost that
+// follows the pointer, its place stays as a faded outline (where it was), a
+// slot opens where it would land (where it goes), and the cards around the
+// slot slide to make room (what moves). A column that will not take it
+// (in progress and review are the workers'; a ticket a worker holds only
+// reorders in its own column) dims. On a phone a drag starts after a short
+// hold, so a swipe still scrolls. The drop moves the card into the slot,
+// then saves its place (before or after its new neighbour) and, across
+// columns, its status.
+
+const dnd = { active: false, saving: false, justDropped: false };
+const EASE = "cubic-bezier(.2, .8, .2, 1)";
+
+function isHeld(t) {
+  return t.status === "in_progress" || t.status === "review" || (t.status === "blocked" && !!t.decision);
+}
+
+function canDrop(t, status) {
+  if (status === t.status) return true;
+  return !isHeld(t) && status !== "in_progress" && status !== "review";
+}
+
+function dragPress(e, t, card) {
+  if (e.button !== 0 || dnd.active || dnd.saving) return;
+  const touch = e.pointerType === "touch";
+  const p = { t, card, x: e.clientX, y: e.clientY, id: e.pointerId, timer: 0 };
+  const move = (ev) => {
+    if (ev.pointerId !== p.id) return;
+    if (dnd.active) return dragMove(ev);
+    const far = Math.hypot(ev.clientX - p.x, ev.clientY - p.y) > 6;
+    if (touch && far) return stop(); // a swipe: let it scroll
+    if (!touch && far) dragStart(p, ev);
+  };
+  const up = (ev) => {
+    if (ev.pointerId !== p.id) return;
+    const was = dnd.active;
+    stop();
+    if (was) dragEnd(ev.type === "pointercancel" ? null : ev);
+  };
+  // On a phone, once the drag starts the page must not scroll under it.
+  const block = (ev) => { if (dnd.active) ev.preventDefault(); };
+  function stop() {
+    clearTimeout(p.timer);
+    removeEventListener("pointermove", move);
+    removeEventListener("pointerup", up);
+    removeEventListener("pointercancel", up);
+    removeEventListener("touchmove", block);
+  }
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", up);
+  addEventListener("pointercancel", up);
+  addEventListener("touchmove", block, { passive: false });
+  if (touch) p.timer = setTimeout(() => { dragStart(p, { clientX: p.x, clientY: p.y }); navigator.vibrate?.(10); }, 220);
+}
+
+function dragStart(p, ev) {
+  const r = p.card.getBoundingClientRect();
+  Object.assign(dnd, {
+    active: true, t: p.t, card: p.card, w: r.width, h: r.height,
+    dx: ev.clientX - r.left, dy: ev.clientY - r.top, px: ev.clientX, py: ev.clientY,
+    home: p.card.parentElement, list: null, before: null, raf: 0,
+  });
+  const g = p.card.cloneNode(true);
+  g.className = "ticket drag-ghost";
+  g.removeAttribute("data-id");
+  Object.assign(g.style, { width: r.width + "px", height: r.height + "px", left: "0px", top: "0px" });
+  document.body.append(g);
+  dnd.ghost = g;
+  placeGhost();
+  requestAnimationFrame(() => g.classList.add("lifted"));
+  dnd.slot = make("div", "drop-slot");
+  dnd.slot.style.height = r.height + "px";
+  p.card.classList.add("drag-source");
+  document.body.classList.add("is-dragging");
+  bd.cols.classList.add("dragging");
+  for (const c of bd.cols.querySelectorAll(".column")) c.classList.toggle("no-drop", !canDrop(p.t, c.dataset.status));
+  dnd.raf = requestAnimationFrame(autoScroll);
+  dragMove(ev);
+}
+
+function placeGhost() {
+  dnd.ghost.style.transform = `translate3d(${dnd.px - dnd.dx}px, ${dnd.py - dnd.dy}px, 0)`;
+}
+
+function dragMove(ev) {
+  dnd.px = ev.clientX;
+  dnd.py = ev.clientY;
+  placeGhost();
+  const under = document.elementFromPoint(dnd.px, dnd.py);
+  const col = under?.closest?.("#project-board .column");
+  for (const c of bd.cols.querySelectorAll(".column.drop-over")) if (c !== col) c.classList.remove("drop-over");
+  if (!col || !canDrop(dnd.t, col.dataset.status)) return moveSlot(null, null);
+  col.classList.add("drop-over");
+  const list = col.querySelector(".column-list");
+  // The card the pointer is above (by its middle) is the one to go before.
+  let before = null;
+  for (const c of list.querySelectorAll(".ticket")) {
+    if (c === dnd.card) continue;
+    const r = c.getBoundingClientRect();
+    if (dnd.py < r.top + r.height / 2) { before = c; break; }
+  }
+  // Its own place: show the outline it left as the target, no slot.
+  const home = list === dnd.home && before === nextCard(dnd.card);
+  if (home) return moveSlot(null, null);
+  moveSlot(list, before);
+}
+
+function nextCard(c) {
+  let n = c.nextElementSibling;
+  while (n && !n.classList.contains("ticket")) n = n.nextElementSibling;
+  return n;
+}
+
+// moveSlot opens the slot at its new place and slides the cards around it
+// there (FLIP: measure, move, then play each card from where it was).
+function moveSlot(list, before) {
+  if (dnd.list === list && dnd.before === before) return;
+  dnd.card.classList.toggle("drag-home", !list);
+  const lists = new Set([dnd.list, list].filter(Boolean));
+  const first = new Map();
+  for (const l of lists) for (const c of l.querySelectorAll(".ticket, .column-empty")) first.set(c, c.getBoundingClientRect().top);
+  if (list) {
+    const fresh = !dnd.slot.isConnected || dnd.list !== list;
+    list.insertBefore(dnd.slot, before);
+    if (fresh) dnd.slot.animate([{ height: "0px", opacity: 0 }, { height: dnd.h + "px", opacity: 1 }], { duration: 160, easing: EASE });
+  } else {
+    dnd.slot.remove();
+  }
+  dnd.list = list;
+  dnd.before = before;
+  for (const [c, top] of first) {
+    const d = top - c.getBoundingClientRect().top;
+    if (d) c.animate([{ transform: `translateY(${d}px)` }, { transform: "none" }], { duration: 180, easing: EASE });
+  }
+}
+
+// autoScroll moves the columns sideways, or a column down or up, while the
+// pointer is near their edge.
+function autoScroll() {
+  if (!dnd.active) return;
+  const edge = 56, step = (d) => Math.round(Math.max(-1, Math.min(1, d)) * 14);
+  const r = bd.cols.getBoundingClientRect();
+  if (dnd.px < r.left + edge) bd.cols.scrollLeft += step((dnd.px - r.left - edge) / edge);
+  else if (dnd.px > r.right - edge) bd.cols.scrollLeft += step((dnd.px - r.right + edge) / edge);
+  const l = dnd.list || document.elementFromPoint(dnd.px, dnd.py)?.closest?.(".column")?.querySelector(".column-list");
+  if (l) {
+    const lr = l.getBoundingClientRect();
+    if (dnd.py < lr.top + edge) l.scrollTop += step((dnd.py - lr.top - edge) / edge);
+    else if (dnd.py > lr.bottom - edge) l.scrollTop += step((dnd.py - lr.bottom + edge) / edge);
+  }
+  dnd.raf = requestAnimationFrame(autoScroll);
+}
+
+// dragEnd drops (ev) or cancels (null): the ghost settles into the slot, or
+// flies back to where the card was.
+function dragEnd(ev) {
+  cancelAnimationFrame(dnd.raf);
+  const drop = ev && dnd.list;
+  const target = (drop ? dnd.slot : dnd.card).getBoundingClientRect();
+  const g = dnd.ghost;
+  g.classList.remove("lifted");
+  const anim = g.animate([{ transform: g.style.transform }, { transform: `translate3d(${target.left}px, ${target.top}px, 0)` }],
+    { duration: 170, easing: EASE, fill: "forwards" });
+  const { t, card, list, slot } = dnd;
+  dnd.active = false;
+  dnd.saving = !!drop;
+  dnd.justDropped = true;
+  setTimeout(() => { dnd.justDropped = false; }, 0);
+  anim.finished.catch(() => {}).then(() => {
+    g.remove();
+    document.body.classList.remove("is-dragging");
+    bd.cols.classList.remove("dragging");
+    for (const c of bd.cols.querySelectorAll(".column")) c.classList.remove("no-drop", "drop-over");
+    card.classList.remove("drag-source", "drag-home");
+    if (!drop) { slot.remove(); return; }
+    list.replaceChild(card, slot);
+    card.animate([{ boxShadow: "0 0 0 2px var(--accent)" }, { boxShadow: "0 0 0 0 transparent" }], { duration: 600, easing: "ease-out" });
+    const status = list.closest(".column").dataset.status;
+    const body = {};
+    const next = nextCard(card);
+    let prev = card.previousElementSibling;
+    while (prev && !prev.classList.contains("ticket")) prev = prev.previousElementSibling;
+    if (next) body.before = next.dataset.id;
+    else if (prev) body.after = prev.dataset.id;
+    else {
+      // Alone in its column: after the last ticket of that status, if any
+      // is hidden by the filter, else at the end.
+      const same = project.tickets.filter((x) => x.status === status && x.id !== t.id);
+      if (same.length) body.after = same[same.length - 1].id;
+    }
+    if (status !== t.status) body.status = status;
+    if (!body.before && !body.after && !body.status) { dnd.saving = false; renderBoard(); return; }
+    ticketChange(t.id, body);
+  });
 }
 
 function labelled(label, text) {
@@ -870,18 +1088,19 @@ pj.del.addEventListener("click", async () => {
   if (!project || !confirm(`Delete ${project.name}? Its tickets, decisions and Leader chat go; code already pushed stays in the repository.`)) return;
   try { await pjCall("/api/projects/" + project.id, { method: "DELETE" }); } catch (err) { pjError(err.message); return; }
   await loadProjects();
-  newConversation();
+  newConversation(true);
 });
 
 // The description, edited in a sheet. Saving tells the Leader (an Update
 // in its chat) and the project's workers (a line on their pages).
-const brief = { sheet: $("brief-sheet"), form: $("brief-form"), text: $("brief-text"), error: $("brief-error") };
+const brief = { sheet: $("brief-sheet"), form: $("brief-form"), name: $("brief-name"), text: $("brief-text"), error: $("brief-error") };
 pj.edit.addEventListener("click", () => {
   if (!project) return;
+  brief.name.value = project.name;
   brief.text.value = project.brief || "";
   brief.error.hidden = true;
   brief.sheet.showModal();
-  brief.text.focus();
+  brief.name.focus();
 });
 for (const b of [$("brief-close"), $("brief-cancel")]) b.addEventListener("click", () => brief.sheet.close());
 brief.form.addEventListener("submit", async (e) => {
@@ -889,8 +1108,9 @@ brief.form.addEventListener("submit", async (e) => {
   const id = project?.id;
   if (!id) return;
   try {
-    const p = await post("/api/projects/" + encodeURIComponent(id), { brief: brief.text.value });
+    const p = await post("/api/projects/" + encodeURIComponent(id), { name: brief.name.value, brief: brief.text.value });
     if (projectId === id) { project = p; render(); }
+    loadProjects();
     brief.sheet.close();
   } catch (err) {
     brief.error.textContent = "Couldn't save: " + err.message;

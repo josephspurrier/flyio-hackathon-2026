@@ -136,20 +136,36 @@ func (a *app) getProject(w http.ResponseWriter, r *http.Request, user string) {
 	writeJSON(w, a.view(user, p))
 }
 
-// editProject changes the project's description. The Leader is told
-// with an event post (it sees the new description on its board from now
-// on, and replies only when next spoken to) and each worker on the project
-// with a line on its page; its next ticket or message carries it.
+// editProject renames the project or changes its description, each only
+// when sent. The Leader is told with an event post (it sees both on its
+// board from now on, and replies only when next spoken to) and, for the
+// description, each worker on the project with a line on its page; its
+// next ticket or message carries it. The project's folder in the repo
+// (Slug) keeps its first name, so a rename moves no code.
 func (a *app) editProject(w http.ResponseWriter, r *http.Request, user string) {
-	var in struct{ Brief string }
+	var in struct{ Name, Brief *string }
 	if err := readJSON(r, &in); err != nil {
 		httpErr(w, err)
 		return
 	}
-	brief := clip(strings.TrimSpace(in.Brief), 4000)
+	var name, brief string
+	if in.Name != nil {
+		if name = clip(strings.TrimSpace(*in.Name), 80); name == "" {
+			http.Error(w, "a project needs a name", http.StatusBadRequest)
+			return
+		}
+	}
+	if in.Brief != nil {
+		brief = clip(strings.TrimSpace(*in.Brief), 4000)
+	}
 	changed := false
 	p, err := a.projects.update(userHash(user), r.PathValue("id"), func(p *project) error {
-		if p.Brief == brief {
+		now := time.Now().UTC()
+		if in.Name != nil && p.Name != name {
+			p.Leader = append(p.Leader, post{From: "event", Text: fmt.Sprintf("The user renamed the project from %q to %q.", p.Name, name), At: now})
+			p.Name = name
+		}
+		if in.Brief == nil || p.Brief == brief {
 			return nil
 		}
 		changed = true
@@ -158,7 +174,7 @@ func (a *app) editProject(w http.ResponseWriter, r *http.Request, user string) {
 		if brief == "" {
 			t = "The user removed the project description."
 		}
-		p.Leader = append(p.Leader, post{From: "event", Text: t, At: time.Now().UTC()})
+		p.Leader = append(p.Leader, post{From: "event", Text: t, At: now})
 		return nil
 	})
 	if err != nil {
@@ -302,8 +318,9 @@ func (a *app) answerDecision(w http.ResponseWriter, r *http.Request, user string
 // nobody). A worker takes only ready tickets assigned to it.
 func (a *app) moveTicket(w http.ResponseWriter, r *http.Request, user string) {
 	var in struct {
-		Status   string
-		Assignee *string
+		Status        string
+		Assignee      *string
+		Before, After string // where it goes in the priority order
 	}
 	if err := readJSON(r, &in); err != nil {
 		httpErr(w, err)
@@ -331,7 +348,7 @@ func (a *app) moveTicket(w http.ResponseWriter, r *http.Request, user string) {
 		if t == nil {
 			return errNoProject
 		}
-		if in.Status != "" {
+		if in.Status != "" && in.Status != t.Status {
 			if t.Status == stInProgress || in.Status == stInProgress || in.Status == stReview || !validStatus(in.Status) {
 				return errors.New("a ticket a worker is on cannot be moved, and none can be moved to in progress or review")
 			}
@@ -347,6 +364,11 @@ func (a *app) moveTicket(w http.ResponseWriter, r *http.Request, user string) {
 				t.log("text", fmt.Sprintf("Assigned to worker %d by the user.", slot))
 			} else {
 				t.log("text", "Unassigned by the user.")
+			}
+		}
+		if in.Before != "" || in.After != "" {
+			if err := p.place(t.ID, in.Before, in.After); err != nil {
+				return err
 			}
 		}
 		t.Updated = time.Now().UTC()
@@ -441,6 +463,17 @@ func (a *app) clearWorker(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	if err := a.workers.clear(userHash(user), r.PathValue("name")); err != nil {
+		httpErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (a *app) stopWorker(w http.ResponseWriter, r *http.Request, user string) {
+	if !a.needWorkers(w) {
+		return
+	}
+	if err := a.workers.stopRun(userHash(user), r.PathValue("name")); err != nil {
 		httpErr(w, err)
 		return
 	}

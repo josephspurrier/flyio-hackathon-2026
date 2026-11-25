@@ -28,6 +28,10 @@ let wkSent = "";         // the chat id sent from this page and not yet read alo
 let workersOn = true;    // false when the server has no Sprites token
 let workerLines = 0;     // messages in the log at the last redraw: newer ones fade in
 let workerShown = "";    // what the log shows, so a poll redraws only on change
+// The run in hand, for the "Working" line: when it began, the tokens it
+// has spent (from the server's poll) and the line itself, which a timer
+// redraws every second between polls.
+const wkRun = { start: 0, tokens: 0, el: null };
 let workerTimer = 0;
 let wkChosen = "";       // a project picked while the worker is off, kept until a mode is set
 
@@ -149,7 +153,7 @@ async function openWorker(name) {
   closeDrawer();
   workerName = name;
   view = "worker";
-  history.replaceState(null, "", "#/w/" + name);
+  go("#/w/" + name);
   showView();
   renderWorkerList();
   renderProjectList();
@@ -234,6 +238,8 @@ function renderWorker(pg) {
   wk.project.disabled = wk.mode.disabled = w.state !== "ready";
   wk.mode.disabled ||= !wk.project.value;
 
+  wkRun.tokens = w.tokens || 0;
+  tickWork();
   // The log, redrawn only when it changed.
   const key = [pg.log.length, pg.log.at(-1)?.at || "", w.chat || "", w.ticket || "", w.state].join("|");
   if (key === workerShown) return;
@@ -261,20 +267,86 @@ function renderWorker(pg) {
   const n = el.log.childElementCount;
   if (workerShown) [...el.log.children].forEach((m, i) => m.classList.add(i < workerLines ? "still" : "fade-in"));
   workerLines = n;
-  // A message waiting for its answer: queued behind a ticket, or being
-  // worked on now.
-  if (w.chat) {
+  // A message waiting behind a ticket.
+  if (w.chat && w.ticket) {
     const m = addMessage("bot", "");
     m.body.insertBefore($("tpl-thinking").content.firstElementChild.cloneNode(true), m.textEl);
-    if (w.ticket) {
-      m.msg.classList.add("wpending");
-      m.textEl.textContent = `Queued: it will answer after ${w.ticket}.`;
-    }
+    m.msg.classList.add("wpending");
+    m.textEl.textContent = `Queued: it will answer after ${w.ticket}.`;
+  }
+  // The run in hand, the way Claude Code shows it: a step still running
+  // says so, and a line under the work counts the time and the tokens.
+  const run = workerRun(pg);
+  wkRun.el = null;
+  if (run) {
+    if (tools?.last && tools.last.dataset.out == null) tools.last.append(make("span", "wstep-running", "Running…"));
+    const m = make("div", "msg wworking");
+    m.setAttribute("role", "status");
+    // Any Stop pressed since the run began (steps may still come in after it).
+    const stopping = pg.log.some((l) => l.kind === "stopping" && Date.parse(l.at) >= run - 1000);
+    const stop = make("button", "wworking-stop", stopping ? "Stopping…" : "Stop");
+    stop.type = "button";
+    stop.title = "Stop this run: what it is running ends now";
+    stop.disabled = stopping;
+    stop.addEventListener("click", () => stopWorker(stop));
+    m.append(make("span", "wworking-spin", "✻"), make("span", "wworking-label", stopping ? "Stopping…" : "Working…"), make("span", "wworking-meta", ""), stop);
+    el.log.append(m);
+    wkRun.start = run;
+    wkRun.el = m;
   }
   workerShown = key;
   if (stick) scrollDown(true);
   speakReply(pg);
 }
+
+// workerRun is when the run in hand began (ms), or 0 when the worker is
+// not working: a ticket it holds whose last line is not its end, or a
+// message it is answering (not one queued behind a ticket).
+function workerRun(pg) {
+  const w = pg.worker;
+  const ends = ["question", "done", "error", "replied", "stopped"];
+  let lines = [];
+  if (w.ticket) lines = pg.log.filter((l) => l.ticket === w.ticket);
+  else if (w.chat) lines = pg.log.filter((l) => l.chat === w.chat);
+  else return 0;
+  if (!lines.length || ends.includes(lines.at(-1).kind)) return w.chat && !w.ticket ? Date.now() : 0;
+  const from = lines.findLast((l) => l.kind === "ticket" || l.kind === "answer" || l.kind === "say") || lines[0];
+  return Date.parse(from.at) || Date.now();
+}
+
+// stopWorker stops the run in hand. A ticket stops blocked and the worker
+// off; a hung worker is restarted by the server after a short wait.
+async function stopWorker(btn) {
+  btn.disabled = true;
+  btn.textContent = "Stopping…";
+  try {
+    await post(`/api/workers/${encodeURIComponent(workerName)}/stop`, {});
+    refreshWorker();
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = "Stop";
+    addMessage("error", "Couldn't stop it: " + e.message);
+  }
+}
+
+// spent is "1m 12s" and the like.
+function spent(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m`;
+}
+
+function tokenCount(n) {
+  return n < 1000 ? `${n}` : `${(n / 1000).toFixed(n < 10000 ? 1 : 0)}k`;
+}
+
+function tickWork() {
+  const m = wkRun.el;
+  if (!m?.isConnected) return;
+  const parts = [spent(Date.now() - wkRun.start)];
+  if (wkRun.tokens) parts.push(`↓ ${tokenCount(wkRun.tokens)} tokens`);
+  m.querySelector(".wworking-meta").textContent = `(${parts.join(" · ")})`;
+}
+setInterval(tickWork, 1000);
 
 // speakReply reads aloud the answer to the message sent from this page,
 // once, when its replied line lands.
@@ -362,12 +434,22 @@ function addTools() {
 // command and output in a dialog.
 const STEP_LINES = 5;
 
+// stepTool names the tool a step used, from the line the worker logged
+// for it ("$ go build", "read_file main.go"), as Claude Code names its own.
+const STEP_TOOLS = [["$ ", "Bash"], ["read_file ", "Read"], ["write_file ", "Write"], ["edit_file ", "Edit"],
+  ["grep ", "Grep"], ["glob ", "Glob"], ["git push: ", "Git push"]];
+function stepTool(text) {
+  for (const [p, name] of STEP_TOOLS) if (text.startsWith(p)) return [name, text.slice(p.length)];
+  return ["Tool", text];
+}
+
 function addStep(t, text) {
   const b = make("button", "wstep");
   b.type = "button";
   b.title = "Show the whole step";
   const head = make("span", "wstep-head");
-  head.append(icon("wrench"), make("code", "", text));
+  const [tool, rest] = stepTool(text);
+  head.append(icon("wrench"), make("span", "wstep-tool", tool), make("code", "", rest));
   b.append(head);
   b.addEventListener("click", () => showStep(b));
   b.dataset.cmd = text;
@@ -400,9 +482,15 @@ function addWorkerLine(l, tools) {
   const where = [l.ticket, projectName(l.project)].filter(Boolean).join(" · ");
   switch (l.kind) {
     case "ticket": {
-      const m = addMessage("user", "");
-      m.body.prepend(make("span", "from", "Ticket " + where));
-      m.textEl.replaceWith(make("div", "text", l.text && l.text !== l.title ? l.title + "\n\n" + l.text : l.title || l.text));
+      // The hub handing the worker a ticket from the board: an event on the
+      // worker's side, not something the user typed.
+      const m = addMessage("event", "");
+      m.msg.classList.add("wticket");
+      m.body.prepend(make("span", "from", "Assigned · " + where));
+      const body = make("div", "wticket-body");
+      body.append(make("strong", "", l.title || ""));
+      if (l.text && l.text !== l.title) body.append(richText(l.text));
+      m.textEl.replaceWith(body);
       break;
     }
     case "answer": {
@@ -455,7 +543,7 @@ function addWorkerLine(l, tools) {
     case "done": {
       const m = addMessage("event", "");
       m.msg.classList.add("wdone");
-      m.body.prepend(make("span", "from", "Done · " + where));
+      m.body.prepend(make("span", "from", "Done · " + where + (l.tokens ? ` · ${tokenCount(l.tokens)} tokens` : "")));
       // A link when the server knows the repository's web address (richText
       // shortens it to "commit abc1234"), else the short hash.
       const c = !l.commit ? "" : /^https?:/.test(l.commit) ? l.commit : "commit " + l.commit.slice(0, 7);
@@ -465,6 +553,17 @@ function addWorkerLine(l, tools) {
     case "error":
       addMessage("error", l.chat ? "Couldn't answer: " + l.text : `${l.ticket}: ${l.text}`);
       break;
+    case "stopping":
+      break; // the Working line says it
+    case "stopped": {
+      const m = addMessage("event", "");
+      m.msg.classList.add("wstopped");
+      m.body.prepend(make("span", "from", "Stopped · " + (where || "message")));
+      m.textEl.textContent = l.ticket
+        ? "You stopped it. The ticket is blocked and this worker is off: set it ready on the board, or tell the Leader what to do."
+        : "You stopped it.";
+      break;
+    }
   }
 }
 
@@ -487,11 +586,11 @@ wk.mode.addEventListener("change", setWorker);
 
 wk.remove.addEventListener("click", async () => {
   const w = workerList.find((x) => x.name === workerName);
-  if (!w || !confirm(`Remove worker ${w.slot}? Its Sprite is deleted; a ticket it is on goes back to ready.`)) return;
+  if (!w || !confirm(`Remove worker ${w.slot}? Its Sprite is deleted; its tickets become unassigned, and one it is on goes back to ready.`)) return;
   try { await pjCall("/api/workers/" + encodeURIComponent(w.name), { method: "DELETE" }); }
   catch (e) { wkError(e.message); return; }
   await loadWorkers();
-  newConversation();
+  newConversation(true);
 });
 
 function pollWorker() {

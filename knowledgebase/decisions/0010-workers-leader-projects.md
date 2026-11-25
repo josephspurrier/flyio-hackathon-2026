@@ -148,7 +148,59 @@ SDK models projects, tickets or decisions, so that is our own state.
   a click shows the whole step in a dialog: the worker sends a `result`
   event with the output, up to 3000 characters, and `failed` after each
   step), a question card linking to Decisions, your answer, a
-  Done card with the commit, and your own messages to it. Its project,
+  Done card with the commit, and your own messages to it. The ticket is
+  an "Assigned" card on the left, not a user bubble: it is the hub
+  handing work to the worker, not a tool call. Each step names its tool
+  (Bash, Read, Write, Edit, Grep, Glob, Git push) from the command text.
+  While a run is in hand the last step says "Running…" and a Working line
+  under the log counts the time since the run began and the output
+  tokens so far (the worker sends `usage` after each model round; the hub
+  keeps it on the worker record and moves it onto the line that ends the
+  run, so a Done card shows what the run spent), with a Stop button.
+- **Stop:** `POST /api/workers/{name}/stop` writes `inbox/stop` with the
+  run's id. The worker watches for it every poll, cancels the run's
+  context, and `shell()` kills the command's whole process group
+  (`Setpgid`, then SIGKILL to `-pid`), so a `go test` that started
+  servers does not outlive it. A stopped ticket goes to blocked and the
+  worker off, so it does not take the next ticket straight away; the
+  Leader is told to leave it for the user. Blocked rather than ready
+  because a run the user stopped usually needs a different instruction,
+  not a second try. A worker that has not answered within 45 s (a hung
+  model call, a frozen Sprite) has its service restarted, with the hub's
+  current program if it had an older one (a program from before Stop
+  would ignore the file and run the ticket again); `drain` finds
+  the stop file still there and ends that message as stopped without
+  running it.
+- **Keeping Sprites awake:** a Sprite pauses about 30 s after its last
+  activity, and only exec sessions, open connections to its URL and
+  services handling traffic count. A worker running a 90 s command under
+  its service, talking to Anthropic and GitHub, is not activity: T-4 froze
+  mid-run ("warm" on the dashboard, a `go get` failing with TLS handshake
+  timeouts) until a `sprite exec` woke it. The Sprites Tasks API is the
+  documented hold (docs.fly.io/sprites/keeping-sprites-running): while a
+  named task is live the Sprite runs. `worker.Hold` POSTs a task with a
+  5 minute expiry to `/.sprite/api.sock` and refreshes it every minute
+  until the run ends, then deletes it; a crashed holder lets the Sprite
+  sleep within 5 minutes. Each worker run holds its Sprite
+  (`worker-run`), and the hub's dispatcher holds its own (`hub-workers`)
+  while any worker has a ticket or a chat, since a paused hub reads no
+  outbox and assigns nothing.
+- **Priority:** the order of a project's `tickets` is the priority. A
+  worker takes its ready tickets top first and the board shows each
+  column in that order. The board reorders by drag and drop (pointer
+  events, not HTML5 `draggable`, for the ghost, the slot that opens where
+  the card will land, and touch: hold 220 ms then drag), posting
+  `before`/`after` and the new status. A ticket a worker holds (in
+  progress, review, or blocked on its question) reorders only within its
+  column. The Leader has `prioritize` (the listed IDs to the top, in
+  order). A project's name is editable beside its description; a rename
+  is an `event` post for the Leader.
+- **Back and Forward:** each view change pushes a history entry (`go()` in
+  `web/app.js`; a redirect or a refresh replaces instead), so the
+  browser's Back and Forward move between a project's Leader, Board and
+  Decisions, worker pages and conversations. The project's first view is
+  labelled Leader, not Chat: it is the conversation with the Leader, and
+  "Chat" read like the plain chats in the sidebar. Its project,
   mode and Remove sit behind a gear in the header, with its state beside
   it, so the conversation is the page.
 - **Chatting with a worker** (`POST /api/workers/{name}/chat`, `{text}`),

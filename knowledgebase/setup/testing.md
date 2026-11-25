@@ -14,6 +14,18 @@ take them, a worker asks a question, the user answers, the Leader resolves
 it, and both commits land in a local bare repo. It needs `git` on the
 path.
 
+Stop is covered on both sides. `TestStop` (`worker/worker_test.go`) runs a
+fake chat whose command is `sleep 59.71 & sleep 59.71` (the fake model
+runs it when the message says "sleep") and checks that a stop file naming
+another message is dropped, that one naming the run ends it as `stopped`
+within a poll with no `sleep 59.71` left running (the process group is
+killed, background children included), and that a stop written before a
+message starts (a hung worker restarted) ends it without running it.
+`TestStopRun` (`projects_test.go`) checks the hub refuses an idle worker,
+writes the stop file with the ticket's id, and on `stopped` blocks the
+ticket, turns the worker off and logs the run's tokens. `TestTicketOrder`
+covers `place` and `prioritize`.
+
 ## The page (`make smoke`)
 
 ```bash
@@ -22,7 +34,7 @@ make smoke   # headless Chrome against a FAKE server; needs Chrome and node
 
 `smoke/smoke.mjs` starts its own FAKE server (fresh data folder, free
 port) and headless Chrome (fresh profile), opens home, a conversation
-link, and a project's Chat, Board, Decisions and New project at desktop
+link, and a project's Leader, Board, Decisions and New project at desktop
 and phone widths, adds a worker that finishes a ticket and opens its
 page (nested under its project in the sidebar, the composer addressed to
 it), sends it a message and waits for its answer and the read-aloud
@@ -33,7 +45,11 @@ and `/clear` there and on the Leader (the
 emptied log, the kept posts), types a message in a new conversation and to a project's Leader and
 checks each reply fades in as it streams (the Leader's in pieces, with its chips) (and that the Voice button is an icon
 only), leaves a project and a worker page from the sidebar, changes the
-hash in place, and fails on any script error or a part that did not load. It
+hash in place, drags a card within a column and to another and checks a
+held one cannot leave its column, renames the project through its sheet,
+checks the first project tab says Leader, that Back and Forward move
+between a project's views, and that worker steps name their tool (and
+the ticket shows as an Assigned card), and fails on any script error or a part that did not load. It
 also throws an error in the page on purpose and expects the server to log
 it (see Page errors). It exists because a start-up error (127d1c3) left
 the conversation list empty and the Go tests never run the page; with

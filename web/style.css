@@ -376,6 +376,25 @@ a.wdot { display: inline-block; }
 .step-out { color: var(--muted); }
 .msg.wquestion .body { border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
 .msg.wquestion .btn { display: inline-block; margin-top: 8px; text-decoration: none; }
+.msg.wticket .body { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.wticket-body strong { display: block; margin-bottom: 4px; }
+/* The run in hand, the way Claude Code shows it: a turning mark, the time
+   since it started and the tokens spent, and a Stop button. */
+.msg.wworking { display: flex; align-items: center; gap: 8px; color: var(--fg-2); font-size: 13px; padding: 4px 2px; }
+.wworking-spin { color: var(--accent); display: inline-block; animation: wspin 2.4s linear infinite; }
+.wworking-label { font-weight: 600; color: var(--fg); }
+.wworking-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
+.wworking-stop { margin-left: auto; font: inherit; font-size: 12px; font-weight: 600; padding: 3px 12px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--err) 40%, var(--line)); background: var(--raised); color: var(--err); cursor: pointer; }
+.wworking-stop:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 10%, var(--raised)); }
+.wworking-stop:disabled { opacity: .6; cursor: default; }
+.wstep-running { color: var(--muted); font-size: 12px; animation: wpulse 1.4s ease-in-out infinite; }
+.msg.wstopped .body { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+@keyframes wspin { to { transform: rotate(360deg); } }
+@keyframes wpulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .wworking-spin, .wstep-running { animation: none; } }
+.wstep-tool { flex: none; font-size: 11px; font-weight: 600; letter-spacing: .02em; padding: 1px 7px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent); }
 .msg.wdone .body { border-color: color-mix(in srgb, var(--ok) 50%, var(--line)); }
 /* The board: a toolbar, the columns, and the open ticket in a panel on the
    right. The project page stops scrolling as a whole while the board shows:
@@ -421,6 +440,23 @@ a.wdot { display: inline-block; }
 .tmeta .wpill { margin-left: auto; }
 .wpill .wdot { width: 7px; height: 7px; }
 
+/* Drag and drop (projects.js): the lifted ghost, the faded outline of
+   where the card was, the slot where it will land, and columns that will
+   or will not take it. */
+.ticket { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
+.drag-ghost { position: fixed; z-index: 50; margin: 0; pointer-events: none; will-change: transform;
+  transition: rotate .16s, scale .16s, box-shadow .16s; box-shadow: 0 1px 2px rgb(0 0 0 / .1); }
+.drag-ghost.lifted { rotate: 1.5deg; scale: 1.03; border-color: var(--accent);
+  box-shadow: 0 6px 12px rgb(0 0 0 / .18), 0 18px 40px rgb(0 0 0 / .28); }
+.ticket.drag-source { opacity: .38; border-style: dashed; box-shadow: none; }
+.ticket.drag-source.drag-home { opacity: 1; border-color: var(--accent); background: var(--accent-soft); }
+.drop-slot { flex: none; border: 1.5px dashed var(--accent); border-radius: 9px; background: var(--accent-soft); }
+.column-list:has(.drop-slot) .column-empty { display: none; }
+.board.dragging .column { transition: opacity .15s, border-color .15s, background-color .15s; }
+.board.dragging .column.no-drop { opacity: .45; }
+.board.dragging .column.drop-over { border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
 .tpanel { width: 440px; flex: none; margin: 12px 20px 20px 0; border: 1px solid color-mix(in srgb, var(--fg) 16%, var(--line));
   border-radius: 14px; box-shadow: var(--shadow); background: var(--raised); overflow-y: auto;
   padding: 0 22px 28px; display: flex; flex-direction: column; gap: 18px; }
@@ -495,7 +531,8 @@ a.wdot { display: inline-block; }
 .slash-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 .slash-help { color: var(--muted); font-size: 13px; }
 .slash-row { margin-top: 4px; }
-.brief-form textarea { display: block; width: calc(100% - 40px); margin: 0 20px 12px; font: inherit; font-size: 14px; color: inherit;
+.brief-form .field-label { display: block; margin: 0 20px 6px; font-size: 12.5px; font-weight: 600; color: var(--fg-2); }
+.brief-form input, .brief-form textarea { display: block; width: calc(100% - 40px); margin: 0 20px 12px; font: inherit; font-size: 14px; color: inherit;
   padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); resize: vertical; }
 .brief-form footer { gap: 8px; }
 

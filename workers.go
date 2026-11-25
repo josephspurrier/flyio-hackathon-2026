@@ -47,6 +47,10 @@ type workerRec struct {
 	Offset  int64     `json:"offset"`        // how much of the outbox is read
 	Bin     string    `json:"bin,omitempty"` // binVersion of the program it runs
 	Created time.Time `json:"created"`
+	// Tokens is what the run in hand has spent so far (output tokens, from
+	// the worker's usage events), for the page's "Working" line. It goes
+	// into the run's last log line and back to zero when the run ends.
+	Tokens int64 `json:"tokens,omitempty"`
 
 	answered string // the chat apply saw answered, during one follow
 }
@@ -412,13 +416,35 @@ func (d *drivers) setMode(owner, name, mode, projectID string) (*workerRec, erro
 func (d *drivers) run(ctx context.Context) {
 	t := time.NewTicker(d.poll)
 	defer t.Stop()
+	// The hub's own Sprite pauses when no page is open, and a paused
+	// dispatcher reads no outbox and hands out no next ticket: while any
+	// worker is busy, hold it awake (worker.Hold says why).
+	var release func()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
 	for {
 		names, _ := filepath.Glob(filepath.Join(d.dir, "*.json"))
+		busy := false
 		for _, n := range names {
 			owner := strings.TrimSuffix(filepath.Base(n), ".json")
 			if validID.MatchString(owner) {
 				d.tick(ctx, owner)
+				for _, w := range d.list(owner) {
+					busy = busy || w.Ticket != "" || w.Chat != ""
+				}
 			}
+		}
+		switch {
+		case busy && release == nil:
+			hold, cancel := context.WithCancel(ctx)
+			worker.Hold(hold, "hub-workers")
+			release = cancel
+		case !busy && release != nil:
+			release()
+			release = nil
 		}
 		select {
 		case <-ctx.Done():
@@ -480,7 +506,7 @@ func (d *drivers) follow(ctx context.Context, owner string, w *workerRec) error 
 		for _, x := range ws {
 			if x.Name == w.Name {
 				x.Offset += int64(end + 1)
-				x.Ticket, x.Mode = w.Ticket, w.Mode
+				x.Ticket, x.Mode, x.Tokens = w.Ticket, w.Mode, w.Tokens
 				// A chat sent while this tick ran is still waiting.
 				if chat == "" && x.Chat == w.answered {
 					x.Chat = ""
@@ -499,10 +525,21 @@ func (d *drivers) follow(ctx context.Context, owner string, w *workerRec) error 
 // apply records one event on its ticket. A finished or failed ticket goes
 // to the Leader; a question becomes a decision for the user.
 func (d *drivers) apply(owner string, w *workerRec, e worker.Event) {
-	d.note(owner, w.Name, wlogLine{At: e.At, Kind: e.Kind, Project: w.Project, Ticket: e.Ticket, Chat: e.Chat, Text: e.Text, Commit: e.Commit, Failed: e.Failed})
+	// Usage is a running count, not something that happened: kept on the
+	// worker, not logged (one per model round would crowd out the log).
+	if e.Kind == "usage" {
+		w.Tokens = e.Tokens
+		return
+	}
+	l := wlogLine{At: e.At, Kind: e.Kind, Project: w.Project, Ticket: e.Ticket, Chat: e.Chat, Text: e.Text, Commit: e.Commit, Failed: e.Failed}
+	switch e.Kind {
+	case "question", "done", "replied", "error", "stopped":
+		l.Tokens, w.Tokens = w.Tokens, 0
+	}
+	d.note(owner, w.Name, l)
 	if e.Chat != "" {
 		// A chat is between the user and the worker: no ticket to update.
-		if (e.Kind == "replied" || e.Kind == "error") && e.Chat == w.Chat {
+		if (e.Kind == "replied" || e.Kind == "error" || e.Kind == "stopped") && e.Chat == w.Chat {
 			w.Chat, w.answered = "", e.Chat
 		}
 		return
@@ -528,6 +565,16 @@ func (d *drivers) apply(owner string, w *workerRec, e worker.Event) {
 			}
 			tell = fmt.Sprintf("%s %q is finished, by worker %d, and waits for your review.\nSummary: %s\nCommit: %s",
 				t.ID, t.Title, w.Slot, e.Text, d.commitLink(e.Commit))
+		case "stopped":
+			// The user stopped it: blocked, and the worker turned off so it
+			// does not take the next ticket straight away.
+			t.log("stopped", "Stopped by the user.")
+			t.Status = stBlocked
+			if w.Ticket == t.ID {
+				w.Ticket = ""
+			}
+			w.Mode = modeOff
+			tell = fmt.Sprintf("The user stopped %s %q on worker %d. It is blocked and the worker is off; wait for the user to say what to do with it.", t.ID, t.Title, w.Slot)
 		case "error":
 			t.log("error", e.Text)
 			t.Status = stBlocked
@@ -682,6 +729,71 @@ const wChatState = wDir + "/state/chat.json"
 // Its log keeps the old lines behind a "clear" line (history shows only
 // what follows the last one). Refused while it answers a message, which
 // would write the old conversation back when it finished.
+// stopWait is how long a stop may go unanswered before the worker is
+// taken as hung and its program restarted.
+var stopWait = 45 * time.Second
+
+// stopRun stops what a worker is doing (the ticket it holds, else the
+// message it is answering), from the Stop button on its page. The worker
+// watches for the stop file and cancels the run, which ends as "stopped"
+// (apply). A worker that does not answer within stopWait is hung: its
+// program is restarted, and on start it finds the stop file still there and
+// ends that message as stopped without running it.
+func (d *drivers) stopRun(owner, name string) error {
+	var w *workerRec
+	for _, x := range d.list(owner) {
+		if x.Name == name {
+			w = x
+		}
+	}
+	if w == nil {
+		return errNoWorker
+	}
+	id := w.Ticket
+	if id == "" {
+		id = w.Chat
+	}
+	if id == "" {
+		return errors.New("it is not working on anything")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := d.api.write(ctx, name, wDir+"/inbox/stop", []byte(id), "0600"); err != nil {
+		return err
+	}
+	d.note(owner, name, wlogLine{Kind: "stopping", Project: w.Project, Ticket: w.Ticket, Chat: w.Chat, Text: id})
+	go func() {
+		time.Sleep(stopWait)
+		for _, x := range d.list(owner) {
+			if x.Name == name && (x.Ticket == id || x.Chat == id) {
+				log.Printf("workers: %s: no answer to a stop; restarting its program", name)
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				d.api.stop(ctx, name, "worker")
+				// The restart is the moment to bring an old program up to
+				// date (refresh waits for a worker with no ticket), and a
+				// program from before Stop would ignore the stop file and
+				// run the ticket again.
+				if cur := d.binVersion(); cur != "" && x.Bin != cur {
+					if bin, err := os.ReadFile(d.cfg.BinFile); err == nil && d.api.upload(ctx, name, wBin, bin, "0755") == nil {
+						d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+							for _, y := range ws {
+								if y.Name == name {
+									y.Bin = cur
+								}
+							}
+							return ws, nil
+						})
+					}
+				}
+				d.api.start(ctx, name, "worker")
+			}
+		}
+	}()
+	d.nudge()
+	return nil
+}
+
 func (d *drivers) clear(owner, name string) error {
 	var w *workerRec
 	for _, x := range d.list(owner) {
