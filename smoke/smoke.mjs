@@ -220,7 +220,11 @@ pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no s
 console.log("chat with a worker");
 pageErrors = [];
 await evaluate(`location.hash = "#/w/${wkr.name}"`);
-await sleep(1200);
+await until("the worker's log", async () => await evaluate(`document.querySelectorAll("#log .msg.wdone").length > 0`), 10000);
+await sleep(300);
+// The log is rebuilt on each change: a line already on screen must not
+// replay its entrance (the page flashed). Only the newest may animate.
+await evaluate(`window.__replay = 0; window.__sent = false; new MutationObserver((recs) => { const last = document.getElementById("log").lastElementChild; for (const r of recs) for (const m of r.addedNodes) { if (!window.__sent || m === last || !m.classList?.contains("msg")) continue; if (getComputedStyle(m).animationName === "rise") { window.__replay++; (window.__rw ||= []).push(m.className + ":" + m.textContent.slice(0, 30)); } } window.__sent = true; }).observe(document.getElementById("log"), { childList: true })`);
 await evaluate(`(() => { const i = document.getElementById("input"); i.value = "what is in the repo"; i.dispatchEvent(new Event("input")); document.getElementById("composer").requestSubmit(); })()`);
 try {
   await until("the worker's reply", async () => ((await evaluate(STATE))?.log || "").includes("You said: what is in the repo"), 15000);
@@ -229,6 +233,10 @@ try {
 await sleep(1500);
 let c = await evaluate(STATE);
 c.log.includes("what is in the repo") && c.readable >= 1 && c.wmode === "off" ? pass("message, reply and read-aloud shown") : fail("worker chat: " + JSON.stringify(c));
+const steps = await evaluate(`(() => { const b = document.querySelector("#log .wstep.ok"); if (!b) return null; b.click(); const r = { green: getComputedStyle(b.querySelector("svg")).color, out: !!b.querySelector(".wstep-out"), dialog: document.getElementById("step").open, cmd: document.getElementById("step-cmd").textContent }; document.getElementById("step").close(); return r; })()`);
+steps && steps.out && steps.dialog && steps.cmd.length > 0 && steps.green === "rgb(22, 163, 74)" ? pass("a step shows a wrench, its output, and opens in a dialog") : fail("steps: " + JSON.stringify(steps));
+const replays = await evaluate(`window.__replay`);
+replays === 0 ? pass("a redraw does not replay the lines on screen") : fail(replays + " lines replayed their entrance on a redraw: " + JSON.stringify(await evaluate(`window.__rw`)));
 await evaluate(`document.getElementById("worker-settings").click()`);
 await sleep(300);
 (await evaluate(`!document.getElementById("worker-menu").hidden`)) ? pass("the gear opens the worker's settings") : fail("worker gear");

@@ -215,16 +215,19 @@ function renderWorker(pg) {
   }
   let tools = null, last = null;
   for (const l of pg.log) {
-    if (l.kind !== "tool") tools = null;
+    if (l.kind !== "tool" && l.kind !== "result") tools = null;
     const m = addWorkerLine(l, () => tools || (tools = addTools()));
     if (m && l.kind === "text") last = m;
     if (l.kind === "replied" && last) { addActions(last); last = null; }
-    if (l.kind !== "text" && l.kind !== "tool" && l.kind !== "replied") last = null;
+    if (l.kind !== "text" && l.kind !== "tool" && l.kind !== "result" && l.kind !== "replied") last = null;
   }
   // A worker's lines arrive whole (by poll), so the new ones fade in as a
   // block, the way streamed text does elsewhere. Not on the first draw.
+  // The log is rebuilt on every change, so the lines already on screen are
+  // marked still: without it each one replays its entrance and the whole
+  // page flashes.
   const n = el.log.childElementCount;
-  if (workerShown) for (const m of [...el.log.children].slice(workerLines)) m.classList.add("fade-in");
+  if (workerShown) [...el.log.children].forEach((m, i) => m.classList.add(i < workerLines ? "still" : "fade-in"));
   workerLines = n;
   // A message waiting for its answer: queued behind a ticket, or being
   // worked on now.
@@ -272,8 +275,12 @@ async function workerSay(text, user) {
     return;
   }
   setStatus("thinking", "Worker is working");
+  // The message just typed is on screen already: count it as shown so the
+  // redraw keeps it still. The redraw comes anyway (the chat changes the
+  // log's key), so workerShown is left alone: clearing it made the redraw
+  // a first draw, which animates every line.
+  workerLines = el.log.childElementCount;
   await loadWorkers();
-  workerShown = "";
   await refreshWorker();
   pollWorker();
 }
@@ -313,8 +320,49 @@ function addTools() {
   const s = make("summary");
   d.append(s, make("div", "wtool-list"));
   m.textEl.replaceWith(d);
-  return { count: 0, summary: s, list: d.lastChild };
+  d.open = true;
+  return { count: 0, summary: s, list: d.lastChild, last: null };
 }
+
+// A step is a wrench and its command on one line, then the first lines of
+// what it printed (the way Claude Code shows a tool): grey while it runs,
+// green when it worked, red when it failed. Clicking it shows the whole
+// command and output in a dialog.
+const STEP_LINES = 5;
+
+function addStep(t, text) {
+  const b = make("button", "wstep");
+  b.type = "button";
+  b.title = "Show the whole step";
+  const head = make("span", "wstep-head");
+  head.append(icon("wrench"), make("code", "", text));
+  b.append(head);
+  b.addEventListener("click", () => showStep(b));
+  b.dataset.cmd = text;
+  t.list.append(b);
+  t.last = b;
+}
+
+function stepResult(b, l) {
+  if (!b || b.dataset.out != null) return;
+  b.dataset.out = l.text || "";
+  b.classList.add(l.failed ? "fail" : "ok");
+  const lines = (l.text || "").split("\n");
+  if (!l.text) return;
+  const out = make("pre", "wstep-out", lines.slice(0, STEP_LINES).join("\n"));
+  b.append(out);
+  if (lines.length > STEP_LINES) b.append(make("span", "wstep-more", `+${lines.length - STEP_LINES} lines`));
+}
+
+function showStep(b) {
+  $("step-title").textContent = b.classList.contains("fail") ? "Step failed" : "Step";
+  $("step-cmd").textContent = b.dataset.cmd;
+  $("step-out").textContent = b.dataset.out ?? "Still running.";
+  $("step-out").hidden = b.dataset.out === "";
+  $("step").showModal();
+}
+$("step-close").addEventListener("click", () => $("step").close());
+$("step").addEventListener("click", (e) => { if (e.target === $("step")) $("step").close(); });
 
 function addWorkerLine(l, tools) {
   const where = [l.ticket, projectName(l.project)].filter(Boolean).join(" · ");
@@ -347,9 +395,12 @@ function addWorkerLine(l, tools) {
       const t = tools();
       t.count++;
       t.summary.textContent = `Ran ${t.count} step${t.count > 1 ? "s" : ""}`;
-      t.list.append(make("code", "", l.text));
+      addStep(t, l.text);
       break;
     }
+    case "result":
+      stepResult(tools().last, l);
+      break;
     case "question": {
       const m = addMessage("event", "");
       m.msg.classList.add("wquestion");

@@ -443,7 +443,7 @@ func (d *drivers) follow(ctx context.Context, owner string, w *workerRec) error 
 // apply records one event on its ticket. A finished or failed ticket goes
 // to the Leader; a question becomes a decision for the user.
 func (d *drivers) apply(owner string, w *workerRec, e worker.Event) {
-	d.note(owner, w.Name, wlogLine{At: e.At, Kind: e.Kind, Project: w.Project, Ticket: e.Ticket, Chat: e.Chat, Text: e.Text, Commit: e.Commit})
+	d.note(owner, w.Name, wlogLine{At: e.At, Kind: e.Kind, Project: w.Project, Ticket: e.Ticket, Chat: e.Chat, Text: e.Text, Commit: e.Commit, Failed: e.Failed})
 	if e.Chat != "" {
 		// A chat is between the user and the worker: no ticket to update.
 		if (e.Kind == "replied" || e.Kind == "error") && e.Chat == w.Chat {

@@ -97,7 +97,11 @@ SDK models projects, tickets or decisions, so that is our own state.
   workers dropped in the middle, which read as conversations with extras.
 - **Worker pages:** each opens at `#/w/<name>` and reads like a chat: the
   ticket as the user's message, its text as replies, its commands folded
-  as "Ran N steps", a question card linking to Decisions, your answer, a
+  as "Ran N steps" (each a wrench and the command on one line, grey while
+  it runs, green or red after, with the first five lines of its output;
+  a click shows the whole step in a dialog: the worker sends a `result`
+  event with the output, up to 3000 characters, and `failed` after each
+  step), a question card linking to Decisions, your answer, a
   Done card with the commit, and your own messages to it. Its project,
   mode and Remove sit behind a gear in the header, with its state beside
   it, so the conversation is the page.
@@ -138,6 +142,11 @@ SDK models projects, tickets or decisions, so that is our own state.
   showed the thinking dots forever. Both are fixed: an error about
   nothing while a chat waits now answers that chat. A worker on a ticket
   keeps its program until the ticket is done.
+- **A worker page redraws without flashing.** The log is rebuilt on
+  every change; the lines already on screen are marked `still` so they
+  do not replay their entrance, and only new ones fade in. Sending a
+  message used to clear the page's "shown" key, which made the redraw a
+  first draw and animated every line.
 - **The Leader streams like a conversation.** `POST
   /api/projects/{id}/leader?stream=1` answers NDJSON through the same
   pump as `/api/turn` (`app.pump` in `server.go`): text deltas as the

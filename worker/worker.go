@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -46,9 +47,10 @@ type Event struct {
 	At     time.Time `json:"at"`
 	Ticket string    `json:"ticket"`
 	Chat   string    `json:"chat,omitempty"` // set on a chat's events instead of Ticket
-	Kind   string    `json:"kind"`           // started, text, tool, question, done, replied, error
+	Kind   string    `json:"kind"`           // started, text, tool, result, question, done, replied, error
 	Text   string    `json:"text"`
 	Commit string    `json:"commit,omitempty"`
+	Failed bool      `json:"failed,omitempty"` // for result: the step failed
 }
 
 type Config struct {
@@ -295,11 +297,12 @@ func (w *worker) loop(ctx context.Context, m Message, repo string, msgs []anthro
 					results = append(results, anthropic.NewToolResultBlock(b.ID, "Finished.", false))
 					continue
 				}
-				w.emit(Event{Kind: "tool", Ticket: m.Ticket, Text: clip(describe(b.Name, in), 300)})
+				w.emit(Event{Kind: "tool", Ticket: m.Ticket, Text: clip(describe(b.Name, in), toolCmdMax)})
 				out, err := runTool(ctx, repo, b.Name, in)
 				if err != nil {
 					out = "Error: " + err.Error()
 				}
+				w.result(Event{Ticket: m.Ticket}, out, err)
 				results = append(results, anthropic.NewToolResultBlock(b.ID, out, err != nil))
 			}
 		}
@@ -337,6 +340,26 @@ func lastText(msg *anthropic.Message) string {
 }
 
 func s(in map[string]any, k string) string { v, _ := in[k].(string); return v }
+
+// toolCmdMax and toolOutMax bound what a step's events carry: the page
+// shows a command on one line and five lines of output, and the rest in a
+// dialog, so the command is kept whole and the output's start is enough.
+const (
+	toolCmdMax = 2000
+	toolOutMax = 3000
+)
+
+// failedRe matches what shell appends when a command did not succeed. The
+// model sees the same text either way (a failing command is information,
+// not a tool error); the flag is only for the page's red wrench.
+var failedRe = regexp.MustCompile(`\n\((timed out|exit status \d+|signal: [^)]*)\)$`)
+
+// result reports a step's output after it ran, for the step shown before.
+func (w *worker) result(e Event, out string, err error) {
+	e.Kind, e.Text = "result", clip(strings.TrimRight(out, "\n"), toolOutMax)
+	e.Failed = err != nil || failedRe.MatchString(out)
+	w.emit(e)
+}
 
 func describe(name string, in map[string]any) string {
 	switch name {
@@ -426,7 +449,7 @@ func (w *worker) chat(ctx context.Context, m Message, repo string) (Event, error
 				var out string
 				var err error
 				if b.Name == "push" {
-					w.emit(Event{Kind: "tool", Chat: m.Chat, Text: clip("git push: "+s(in, "message"), 300)})
+					w.emit(Event{Kind: "tool", Chat: m.Chat, Text: clip("git push: "+s(in, "message"), toolCmdMax)})
 					var c string
 					if c, err = w.push(ctx, repo, clip(s(in, "message"), 100)); err == nil {
 						out = "Pushed commit " + c + "."
@@ -435,12 +458,13 @@ func (w *worker) chat(ctx context.Context, m Message, repo string) (Event, error
 						}
 					}
 				} else {
-					w.emit(Event{Kind: "tool", Chat: m.Chat, Text: clip(describe(b.Name, in), 300)})
+					w.emit(Event{Kind: "tool", Chat: m.Chat, Text: clip(describe(b.Name, in), toolCmdMax)})
 					out, err = runTool(ctx, repo, b.Name, in)
 				}
 				if err != nil {
 					out = "Error: " + err.Error()
 				}
+				w.result(Event{Chat: m.Chat}, out, err)
 				results = append(results, anthropic.NewToolResultBlock(b.ID, out, err != nil))
 			}
 		}

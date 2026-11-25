@@ -177,7 +177,7 @@ func TestWorkersEndToEnd(t *testing.T) {
 			chat = append(chat, l.Kind)
 		}
 	}
-	if got := strings.Join(chat, " "); got != "say tool text replied" {
+	if got := strings.Join(chat, " "); got != "say tool result text replied" {
 		t.Fatalf("chat history: %q", got)
 	}
 	ls := d.api.(*localSprites)

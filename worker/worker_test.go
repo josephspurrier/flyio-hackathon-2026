@@ -163,3 +163,16 @@ func TestEditFile(t *testing.T) {
 		t.Fatalf("%q", b)
 	}
 }
+
+// A step's result is red only when the command did not succeed: shell's
+// own suffixes, not words in the output.
+func TestFailedSuffix(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	for cmd, want := range map[string]bool{"echo exit status 1": false, "false": true, "echo ok": false, "kill -9 $$": true} {
+		out, _ := shell(ctx, dir, cmd, 5*time.Second)
+		if got := failedRe.MatchString(out); got != want {
+			t.Errorf("%s: failed %v, want %v (%q)", cmd, got, want, out)
+		}
+	}
+}
