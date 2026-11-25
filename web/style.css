@@ -350,7 +350,11 @@ a.wdot { display: inline-block; }
 .msg.user .from { display: block; margin-bottom: 4px; }
 .msg.wtools .body { padding-top: 0; }
 .msg.wtools summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 4px 0; }
-.wtool-list { display: grid; gap: 6px; margin-top: 4px; }
+/* minmax(0, 1fr) and the min-widths: a grid or flex item is otherwise as
+   wide as its longest line, and one long command scrolled the whole page
+   sideways instead of ending in an ellipsis. */
+.msg.wtools .body, .msg.wtools details { min-width: 0; }
+.wtool-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 4px; }
 /* A step: wrench and command on one line, up to five lines of output. */
 .wstep { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
   padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }

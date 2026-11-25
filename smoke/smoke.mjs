@@ -235,6 +235,8 @@ let c = await evaluate(STATE);
 c.log.includes("what is in the repo") && c.readable >= 1 && c.wmode === "off" ? pass("message, reply and read-aloud shown") : fail("worker chat: " + JSON.stringify(c));
 const steps = await evaluate(`(() => { const b = document.querySelector("#log .wstep.ok"); if (!b) return null; b.click(); const r = { green: getComputedStyle(b.querySelector("svg")).color, out: !!b.querySelector(".wstep-out"), dialog: document.getElementById("step").open, cmd: document.getElementById("step-cmd").textContent }; document.getElementById("step").close(); return r; })()`);
 steps && steps.out && steps.dialog && steps.cmd.length > 0 && steps.green === "rgb(22, 163, 74)" ? pass("a step shows a wrench, its output, and opens in a dialog") : fail("steps: " + JSON.stringify(steps));
+const wide = await evaluate(`(() => { const t = addTools(); addStep(t, "$ " + "cd somewhere && ".repeat(60)); const s = document.getElementById("scroll"); const r = s.scrollWidth - s.clientWidth; t.list.closest(".msg").remove(); return r; })()`);
+wide <= 0 ? pass("a long command does not widen the page") : fail("a long command widens the page by " + wide + "px");
 const replays = await evaluate(`window.__replay`);
 replays === 0 ? pass("a redraw does not replay the lines on screen") : fail(replays + " lines replayed their entrance on a redraw: " + JSON.stringify(await evaluate(`window.__rw`)));
 await evaluate(`document.getElementById("worker-settings").click()`);

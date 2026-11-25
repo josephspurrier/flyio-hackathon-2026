@@ -59,7 +59,12 @@ func (a *app) routes() http.Handler {
 	mux.Handle("GET /projects.js", a.page(static, "projects.js"))
 	mux.Handle("GET /errors.js", a.page(static, "errors.js"))
 	mux.Handle("GET /workers.js", a.page(static, "workers.js"))
-	mux.Handle("GET /style.css", http.FileServerFS(static))
+	// no-store like the scripts beside it: a browser holding an old
+	// stylesheet against new markup draws the new parts wrongly.
+	mux.Handle("GET /style.css", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeFileFS(w, r, static, "style.css")
+	}))
 	mux.Handle("GET /api/me", a.api(a.me))
 	mux.Handle("POST /api/clienterror", a.api(a.clientError))
 	mux.Handle("GET /api/conversations", a.api(a.listConversations))
