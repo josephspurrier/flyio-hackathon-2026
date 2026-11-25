@@ -26,7 +26,18 @@ type settings struct {
 	Timezone string `json:"timezone,omitempty"`
 	Theme    string `json:"theme,omitempty"`  // system (empty), light or dark
 	Accent   string `json:"accent,omitempty"` // #rrggbb; empty is purple
-	Prompts  struct {
+	// Conversations' model and effort; empty is the hub's MODEL and EFFORT.
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// The voice and its speed, for every reply read aloud; empty is the
+	// hub's TTS_VOICE and TTS_SPEED.
+	Voice string `json:"voice,omitempty"`
+	Speed string `json:"speed,omitempty"`
+	// Daily limits the user set: turns (0 is the hub's TURN_LIMIT, and
+	// never above it) and estimated dollars (0 is no limit).
+	DailyTurns int     `json:"daily_turns,omitempty"`
+	DailyCost  float64 `json:"daily_cost,omitempty"`
+	Prompts    struct {
 		Chat       string `json:"chat,omitempty"`        // conversations (brain.go)
 		Leader     string `json:"leader,omitempty"`      // the Leader (leader.go)
 		Ticket     string `json:"ticket,omitempty"`      // a worker on a ticket
@@ -38,6 +49,11 @@ const (
 	maxNameLen   = 60
 	maxPromptLen = 20000 // about 5k tokens: more than four times the longest built-in
 )
+
+// chatModels are the models a user may pick for conversations. Effort is
+// capped at high: above it some of these 400 without thinking settings
+// this code does not send.
+var chatModels = map[string]bool{"claude-haiku-5-5": true, "claude-sonnet-5-5": true, "claude-opus-5-5": true}
 
 var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
@@ -62,6 +78,28 @@ func (s *settings) check() error {
 		return fmt.Errorf("the color must look like #6d4aff")
 	}
 	s.Accent = strings.ToLower(s.Accent)
+	if s.Model != "" && !chatModels[s.Model] {
+		return fmt.Errorf("unknown model %q", s.Model)
+	}
+	switch s.Effort {
+	case "", "low", "medium", "high":
+	default:
+		return fmt.Errorf("effort must be low, medium or high")
+	}
+	if s.Voice != "" && ttsVoice(s.Voice) == "" {
+		return fmt.Errorf("unknown voice %q", s.Voice)
+	}
+	if s.Speed != "" {
+		if s.Speed = ttsSpeed(s.Speed); s.Speed == "" {
+			return fmt.Errorf("the speed must be from 0.7 to 1.5")
+		}
+	}
+	if s.DailyTurns < 0 || s.DailyTurns > 100000 {
+		return fmt.Errorf("the daily turn limit must be 0 (the hub's) or more")
+	}
+	if !(s.DailyCost >= 0 && s.DailyCost <= 10000) { // also rejects NaN
+		return fmt.Errorf("the daily spend limit must be 0 (none) or more")
+	}
 	for _, p := range []*string{&s.Prompts.Chat, &s.Prompts.Leader, &s.Prompts.Ticket, &s.Prompts.WorkerChat} {
 		*p = strings.TrimSpace(*p)
 		if len(*p) > maxPromptLen {
@@ -146,6 +184,9 @@ func (a *app) getSettings(w http.ResponseWriter, r *http.Request, user string) {
 	writeJSON(w, map[string]any{
 		"settings": a.settings.get(userHash(user)),
 		"login":    user,
+		"model":    a.cfg.Model, "effort": a.cfg.Effort,
+		"voice": a.cfg.TTSVoice, "speed": a.cfg.TTSSpeed, "voices": voices,
+		"turn_limit": a.cfg.TurnLimit,
 		"defaults": map[string]string{
 			"chat": systemPrompt, "leader": leaderPrompt,
 			"ticket": worker.TicketPrompt, "worker_chat": worker.ChatPrompt,

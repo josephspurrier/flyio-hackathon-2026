@@ -92,6 +92,7 @@ type drivers struct {
 	leader   leader
 	mirror   *mirror
 	settings *settingsStore // the owner's own worker prompts; nil is the built-in ones
+	usage    *usageStore    // a run's output tokens, per owner; nil in tests
 	mu       sync.Mutex     // the worker files
 	logMu    sync.Mutex     // the workers' histories (workerlog.go)
 	kick     chan struct{}
@@ -569,6 +570,10 @@ func (d *drivers) apply(owner string, w *workerRec, e worker.Event) {
 	switch e.Kind {
 	case "question", "done", "replied", "error", "stopped":
 		l.Tokens, w.Tokens = w.Tokens, 0
+		// The worker reports output tokens only, so that is all Usage shows.
+		if l.Tokens > 0 {
+			d.usage.add(owner, "worker", d.cfg.Model, tokenCount{Out: l.Tokens})
+		}
 	}
 	d.note(owner, w.Name, l)
 	if e.Chat != "" {

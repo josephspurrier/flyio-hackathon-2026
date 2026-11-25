@@ -31,6 +31,7 @@ type app struct {
 	mem   *memories
 	// settings are each user's Settings page (settings.go).
 	settings *settingsStore
+	usage    *usageStore // turns and tokens per day (usage.go)
 
 	projects *projectStore
 	leader   leader
@@ -74,6 +75,7 @@ func (a *app) routes() http.Handler {
 	mux.Handle("GET /api/me", a.api(a.me))
 	mux.Handle("GET /api/settings", a.api(a.getSettings))
 	mux.Handle("POST /api/settings", a.api(a.saveSettings))
+	mux.Handle("GET /api/usage", a.api(a.getUsage))
 	mux.Handle("POST /api/clienterror", a.api(a.clientError))
 	mux.Handle("GET /api/conversations", a.api(a.listConversations))
 	mux.Handle("GET /api/conversations/{id}", a.api(a.getConversation))
@@ -172,10 +174,12 @@ func (a *app) me(w http.ResponseWriter, r *http.Request, user string) {
 		"speed": a.cfg.TTSSpeed, "voice": a.cfg.TTSVoice, "voices": voices})
 }
 
-// choice reads the voice and speed the page asked for.
-func choice(r *http.Request) voiceChoice {
+// choice is the voice and speed to read in: what the page asked for (a
+// voice's preview), else the user's Settings, else the hub's ("" here).
+func (a *app) choice(r *http.Request, user string) voiceChoice {
 	q := r.URL.Query()
-	return voiceChoice{Voice: ttsVoice(q.Get("voice")), Speed: ttsSpeed(q.Get("speed"))}
+	s := a.settings.get(userHash(user))
+	return voiceChoice{Voice: ttsVoice(orDefault(q.Get("voice"), s.Voice)), Speed: ttsSpeed(orDefault(q.Get("speed"), s.Speed))}
 }
 
 // speak reads text aloud: the speaker button under a reply, and the voice
@@ -194,7 +198,7 @@ func (a *app) speak(w http.ResponseWriter, r *http.Request, user string) {
 	if s := cut.flush(); s != "" {
 		parts = append(parts, s)
 	}
-	vc := choice(r)
+	vc := a.choice(r, user)
 	ctx := r.Context()
 	results := make([]chan synthResult, len(parts))
 	for i := range results {
@@ -364,7 +368,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 	}
 	start := time.Now()
 	speak := r.URL.Query().Get("speak") != "0"
-	vc := choice(r)
+	vc := a.choice(r, user)
 	conv, err := a.store.get(user, r.URL.Query().Get("c"))
 	newConv := false
 	if errors.Is(err, errNotFound) && r.URL.Query().Get("c") == "" {
@@ -375,8 +379,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 		http.Error(w, "no such conversation", http.StatusNotFound)
 		return
 	}
-	if !a.auth.spend(user) {
-		http.Error(w, "daily limit reached", http.StatusTooManyRequests)
+	if !a.spend(w, user) {
 		return
 	}
 	spoken := strings.HasPrefix(r.Header.Get("Content-Type"), "audio/")
@@ -440,7 +443,8 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 	replied := make(chan replyResult, 1)
 	go func() {
 		set := a.settings.get(userHash(user))
-		you := prefs{TZ: set.Timezone, Name: set.Name, Prompt: set.Prompts.Chat}
+		you := prefs{TZ: set.Timezone, Name: set.Name, Prompt: set.Prompts.Chat, Model: set.Model, Effort: set.Effort,
+			spent: func(m *anthropic.Message) { a.usage.addMessage(userHash(user), "chat", m) }}
 		if you.TZ == "" {
 			you.TZ = r.Header.Get("X-Timezone")
 		}

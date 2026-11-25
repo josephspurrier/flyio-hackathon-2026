@@ -9,7 +9,11 @@
 The user wanted to change their display name, time zone, theme (system,
 light or dark), the accent color (purple until now) and each of the four
 system prompts, from a page opened by their name at the bottom of the
-sidebar. Memory was a dialog; it became a tab of the same page.
+sidebar. Memory was a dialog; it became a tab of the same page, then its
+own page (`#/memory`, the sidebar's Memory button) without the tabs, since
+the sidebar already opens it. Later: the voice moved in from the
+composer's menu, conversations got a model and effort, and Usage with
+daily limits was added.
 
 ## Decision
 
@@ -34,6 +38,25 @@ sidebar. Memory was a dialog; it became a tab of the same page.
   from a `localStorage` copy (`appearance`), setting `data-theme` and
   `--accent-base`; `--accent` and `--accent-soft` are mixed from it with
   `color-mix`. The server copy reaches other devices on the next load.
+- **Voice tab:** the voice and speed are saved to the account and used
+  for every reply read aloud (conversations, Leaders, worker chats); the
+  server picks the query's (a preview), then Settings, then the hub's. A
+  browser's old `localStorage` voice and speed are moved into Settings
+  once. "Let me talk over it" stays per device: it depends on whether you
+  wear headphones there.
+- **Model tab:** conversations only (Haiku, Sonnet, Opus 5.5, or the
+  hub's `MODEL`), effort low to high (or the hub's `EFFORT`). Effort stops
+  at high because xhigh and max return 400 on some of these models without
+  thinking settings this code does not send. Leaders and workers keep the
+  hub's model.
+- **Usage tab:** `usage.go` keeps turns and tokens per user, UTC day,
+  source (chat, leader, worker) and model in `data/usage/<owner>.json`,
+  31 days, mirrored. It replaced `auth.go`'s in-memory count, which a
+  restart reset. Cost is an estimate from a price table (list prices on
+  2026-11-25; web searches at $10 per 1000), not a bill; workers report
+  only output tokens. Personal limits: turns (at most the hub's
+  `TURN_LIMIT`) and estimated dollars a day, checked when a turn starts,
+  so a worker already on a ticket finishes it.
 - **Search:** Board and Decisions each have a search box that filters as
   you type (every word must appear, any order, any case; Escape clears),
   with "N of M" counts. A search belongs to its project and is cleared on
@@ -41,11 +64,15 @@ sidebar. Memory was a dialog; it became a tab of the same page.
 
 ## Evidence
 
-- `go test`: `TestSettingsCheck` (defaults blanked, bad zone, theme and
+- `go test`: `TestUsageLimits` (turn and cost limits, kept across a
+  restart, per owner), `TestUsageCost` (the price table, a dated model id,
+  an unpriced one), `TestSettingsVoiceModelLimits`, `TestSettingsCheck` (defaults blanked, bad zone, theme and
   color refused), `TestWorkerPrompt` (a chat carries the chat prompt, a
   ticket the ticket prompt, another owner neither).
 - `make smoke`: the name opens Settings; dark theme and blue apply and
-  save; a prompt saves; Memory is a tab, not a dialog; board and decision
+  save; a prompt saves; voice and speed save to the account; model and
+  effort save; Usage shows today's rows and 7 days; a turn limit gives a
+  429; Memory is its own page, not a tab; board and decision
   search narrow as you type and Escape clears.
 
 ## Consequences
@@ -53,5 +80,5 @@ sidebar. Memory was a dialog; it became a tab of the same page.
 - A user's prompt replaces the whole built-in one, rules included: a
   Leader prompt that drops the tool rules makes a worse Leader. The page
   shows the built-in text to edit from, and Reset.
-- Voice, speed and talk-over are still per browser (localStorage), not in
-  Settings.
+- Talk-over is still per browser (localStorage), on purpose.
+- The price table must be updated by hand when list prices change.

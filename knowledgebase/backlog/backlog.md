@@ -117,18 +117,27 @@ Each item names its first concrete step.
   `status(ctx, name)` to `spritesAPI` (`GET /v1/sprites/<name>`, which
   does not wake it), cache it 30 s in `listWorkers`, and draw a paused
   worker as a hollow dot, "asleep".
-- [ ] **A Voice tab:** move the voice, speed and talk-over from the
-  composer's menu into Settings and save them per user (`settings.Voice`).
+- [x] **A Voice tab:** the voice and speed per user (`settings.Voice`,
+  `settings.Speed`); talk-over stays per device, in the same tab.
+- [x] **Conversations' model and effort** per user (Model tab).
 - [ ] **Leader and worker model and effort** per user, next to their
   prompts (the hub's `MODEL`/`EFFORT` as the default).
 - [ ] **Export or delete my data:** a zip of conversations, memory,
   projects and settings; delete all of it with a typed confirmation.
-- [ ] **Usage:** turns and tokens today against `TURN_LIMIT`.
+- [x] **Usage:** turns, tokens and estimated cost today and for 7 days,
+  with personal daily turn and dollar limits.
+- [ ] **Worker input tokens in Usage:** a worker reports only output
+  tokens (`worker.Event.Tokens`); add `In`, `CacheRead`, `CacheWrite` to
+  the event in `worker/` and pass them to `usage.add` in `workers.go`, so
+  a worker's estimated cost is real.
+- [ ] **A cost limit that also pauses workers mid-ticket:** today a
+  worker already on a ticket finishes it. Check `a.usage` in the driver's
+  loop before each `next` and stop the ticket with a note.
 
 ## Memory
 
 - [ ] **Re-run `memcheck.sh` on Haiku** if the default model changes.
-- [ ] **Edit a fact in place** in Settings' Memory tab (today: delete and add).
+- [ ] **Edit a fact in place** on the Memory page (today: delete and add).
 
 ## Judging and submission
 

@@ -28,7 +28,7 @@ func main() {
 	stt, tts := newSpeech(cfg)
 	brain := newBrain(cfg)
 	auth := newAuth(cfg)
-	app := &app{cfg: cfg, auth: auth, stt: stt, tts: tts, brain: brain, store: newStore(cfg.DataDir), mem: newMemories(cfg.DataDir), settings: newSettingsStore(cfg.DataDir), pageErrs: newPageErrors()}
+	app := &app{cfg: cfg, auth: auth, stt: stt, tts: tts, brain: brain, store: newStore(cfg.DataDir), mem: newMemories(cfg.DataDir), settings: newSettingsStore(cfg.DataDir), usage: newUsageStore(cfg.DataDir), pageErrs: newPageErrors()}
 
 	// MIRROR_URL copies conversations and memory to a bucket in the
 	// background (see mirror.go). It is pulled from before serving, so a
@@ -39,14 +39,14 @@ func main() {
 	if err := mirror.restore(context.Background()); err != nil {
 		log.Printf("mirror: restore failed, serving from disk: %v", err)
 	}
-	app.store.mirror, app.mem.mirror, app.settings.mirror = mirror, mirror, mirror
+	app.store.mirror, app.mem.mirror, app.settings.mirror, app.usage.mirror = mirror, mirror, mirror, mirror
 	app.projects = newProjectStore(cfg.DataDir)
 	app.projects.mirror = mirror
 	ld := newLeader(cfg, app.projects)
 	app.leader = ld
-	ld.settings = app.settings
+	ld.settings, ld.usage = app.settings, app.usage
 	if app.workers = newDrivers(cfg, app.projects, ld); app.workers != nil {
-		app.workers.mirror, app.workers.settings, ld.workers = mirror, app.settings, app.workers
+		app.workers.mirror, app.workers.settings, app.workers.usage, ld.workers = mirror, app.settings, app.usage, app.workers
 	}
 
 	// Two switches for finding what keeps the hub's Sprite awake, read at

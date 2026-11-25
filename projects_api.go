@@ -221,8 +221,7 @@ func (a *app) leaderChat(w http.ResponseWriter, r *http.Request, user string) {
 		http.Error(w, "say something", http.StatusBadRequest)
 		return
 	}
-	if !a.auth.spend(user) {
-		http.Error(w, "daily limit reached", http.StatusTooManyRequests)
+	if !a.spend(w, user) {
 		return
 	}
 	owner, id := userHash(user), r.PathValue("id")
@@ -269,7 +268,7 @@ func (a *app) leaderChat(w http.ResponseWriter, r *http.Request, user string) {
 		done <- a.leader.chat(ctx, owner, id, in.Text, deltas)
 		close(deltas)
 	}()
-	a.pump(r.Context(), user, choice(r), r.URL.Query().Get("speak") != "0", deltas, send, mark)
+	a.pump(r.Context(), user, a.choice(r, user), r.URL.Query().Get("speak") != "0", deltas, send, mark)
 	if err := <-done; err != nil {
 		send(event{Type: "error", Text: "The Leader couldn't answer: " + err.Error()})
 	}
@@ -498,8 +497,7 @@ func (a *app) chatWorker(w http.ResponseWriter, r *http.Request, user string) {
 		http.Error(w, "say something", http.StatusBadRequest)
 		return
 	}
-	if !a.auth.spend(user) {
-		http.Error(w, "daily limit reached", http.StatusTooManyRequests)
+	if !a.spend(w, user) {
 		return
 	}
 	id, err := a.workers.chat(userHash(user), r.PathValue("name"), in.Text)

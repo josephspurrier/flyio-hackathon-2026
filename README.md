@@ -23,12 +23,15 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   searched with Anthropic's web search; it says "Let me check." first so the
   wait is not silent.
 - **Memory.** Tell it about yourself and it saves a short fact, shown as a
-  "Remembered" chip. Every conversation after that knows it. Settings'
-  Memory tab lists, adds and deletes facts.
+  "Remembered" chip. Every conversation after that knows it. The Memory
+  page (in the sidebar) lists, adds and deletes facts.
 - **Settings.** Click your name at the bottom of the sidebar: your display
-  name and time zone, System, Light or Dark and an accent color, and the
-  four system prompts (conversations, the Leader, a worker on a ticket, a
-  worker chat), each editable and resettable to the built-in one.
+  name and time zone, System, Light or Dark and an accent color, the voice
+  and its speed, the model (Haiku, Sonnet or Opus) and effort for
+  conversations, the four system prompts (conversations, the Leader, a
+  worker on a ticket, a worker chat), each editable and resettable to the
+  built-in one, and Usage: turns, tokens and estimated spend today and for
+  the last 7 days, with your own daily turn and dollar limits.
 - **Saved conversations** in a sidebar (a menu on phones), titled by their
   first message.
 - **Backup.** Conversations and memory are copied to a private Tigris bucket
@@ -36,7 +39,8 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   when the last copy finished.
 - **Controls.** Mute your mic or the agent, stop a reply (or press Esc), have
   any reply read aloud, interrupt by speaking ("Let me talk over it", for
-  headphones), and pick any of Deepgram's 41 English voices and a speed.
+  headphones), and (in Settings) pick any of Deepgram's 41 English voices
+  and a speed.
 - **Projects that build software.** Start a project from the sidebar,
   tell its Leader (Claude) what you want, typed or spoken, and it splits
   the work into tickets and answers out loud, assigning each to a worker.
@@ -185,7 +189,8 @@ What is next: [knowledgebase/backlog](knowledgebase/backlog/backlog.md).
 | `speech.go`, `voices.go` | Deepgram transcription and synthesis. |
 | `sentences.go` | Cuts the streamed reply into speakable chunks. |
 | `store.go`, `memory.go` | Conversations and memory as JSON files. |
-| `settings.go`, `web/settings.js`, `web/theme.js` | The Settings page: name, time zone, theme, color, prompts. |
+| `settings.go`, `web/settings.js`, `web/theme.js` | The Settings page: name, time zone, theme, color, voice, model, prompts, limits. |
+| `usage.go` | Turns and tokens per user and day, the daily limits, `GET /api/usage`. |
 | `mirror.go` | Background backup to Tigris. |
 | `projects.go`, `projects_api.go` | Projects, tickets and decisions, and their routes. |
 | `leader.go` | The Leader: ticket and decision tools, no file or shell tools. |

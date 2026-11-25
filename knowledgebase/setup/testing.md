@@ -62,8 +62,12 @@ the ticket shows as an Assigned card), checks a reply's read-aloud button clears
 window, checks that a worker needs a project and cannot move, that there is no
 Workers section and each project has a +, that Board and Decisions search
 narrow as you type (Escape clears), that the name opens Settings, dark
-and blue apply and save, a prompt saves and Memory is a tab (`SHOTS` saves
-`settings-appearance-1400.png`), checks an idle page (grace ended, no worker busy) sends no request for
+and blue apply and save, a prompt saves, the voice and speed save to the
+account from the Voice tab (and are gone from the composer's menu), a
+model and effort save, Usage shows today's turns and a row per source and
+7 days, a daily turn limit makes the next turn a 429, and Memory is its own
+page with no tabs (`SHOTS` saves `settings-appearance-1400.png` and
+`settings-usage-1400.png`), checks an idle page (grace ended, no worker busy) sends no request for
 11 s and that showing the tab again refreshes it, and fails on any script error or a part that did not load. It
 also throws an error in the page on purpose and expects the server to log
 it (see Page errors). It exists because a start-up error (127d1c3) left

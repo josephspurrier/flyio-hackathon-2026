@@ -1,9 +1,11 @@
 // Settings: a page in the main view at #/settings/<tab>, opened from the
 // name at the bottom of the sidebar. Profile (display name, time zone),
-// Appearance (theme and color), Prompts (the four system prompts) and
-// Memory (what used to be the Memory dialog; app.js fills its list).
-// Everything but Memory is one JSON object on the server (settings.go),
-// always sent whole: GET and POST /api/settings.
+// Appearance (theme and color), Voice (voice, speed, talking over), Model
+// (conversations' model and effort), Prompts (the four system prompts) and
+// Usage (turns, tokens, estimated cost, daily limits). All but Usage's
+// numbers are one JSON object on the server (settings.go), always sent
+// whole: GET and POST /api/settings. Memory (#/memory, opened from the
+// sidebar) uses the same page without the tabs; app.js fills its list.
 "use strict";
 
 const st = {
@@ -11,7 +13,12 @@ const st = {
   name: $("st-name"), tz: $("st-tz"), theme: document.querySelector(".st-theme"),
   swatches: $("st-swatches"), prompts: $("st-prompt-list"),
 };
-const ST_TABS = ["profile", "appearance", "prompts", "memory"];
+const ST_TABS = ["profile", "appearance", "voice", "model", "prompts", "usage"];
+const MODELS = [
+  ["claude-haiku-5-5", "Haiku 5.5", "Fastest: about 2 s to the first word spoken. The cheapest."],
+  ["claude-sonnet-5-5", "Sonnet 5.5", "The balance of speed and care."],
+  ["claude-opus-5-5", "Opus 5.5", "The most capable, and the slowest: about 5 s to the first word at low effort."],
+];
 const ACCENTS = [["#6d4aff", "Purple"], ["#2563eb", "Blue"], ["#0891b2", "Cyan"], ["#0d9488", "Teal"],
   ["#16a34a", "Green"], ["#ca8a04", "Gold"], ["#ea580c", "Orange"], ["#dc2626", "Red"],
   ["#db2777", "Pink"], ["#475569", "Slate"]];
@@ -30,6 +37,7 @@ async function loadSettings() {
   try { stData = await (await api("/api/settings")).json(); } catch (_) { return; }
   showName();
   rememberAppearance();
+  moveVoiceFromDevice();
   if (view === "settings") renderSettings();
 }
 
@@ -65,6 +73,7 @@ async function saveSettings(change, where) {
 // ---- entering and leaving ----
 
 function openSettingsFromHash() {
+  if (location.hash === "#/memory") { openSettings("memory"); return true; }
   const m = location.hash.match(/^#\/settings(?:\/(\w+))?$/);
   if (m) openSettings(ST_TABS.includes(m[1]) ? m[1] : "profile");
   return !!m;
@@ -81,17 +90,20 @@ function openSettings(tab) {
   closeDrawer();
   view = "settings";
   stTab = tab;
-  go("#/settings/" + tab);
+  const memory = tab === "memory";
+  go(memory ? "#/memory" : "#/settings/" + tab);
   showView();
-  el.title.textContent = "Settings";
-  document.title = "Settings · Sprite Agent";
-  st.me.setAttribute("aria-current", "page");
+  el.title.textContent = memory ? "Memory" : "Settings";
+  document.title = (memory ? "Memory" : "Settings") + " · Sprite Agent";
+  (memory ? el.openMemory : st.me).setAttribute("aria-current", "page");
+  (memory ? st.me : el.openMemory).removeAttribute("aria-current");
   for (const a of st.nav.querySelectorAll("a")) {
     if (a.dataset.tab === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
-  for (const t of ST_TABS) $("st-" + t).hidden = t !== tab;
+  for (const t of [...ST_TABS, "memory"]) $("st-" + t).hidden = t !== tab;
   st.error.hidden = true;
-  if (tab === "memory") { el.memoryError.hidden = true; loadMemory(); }
+  if (memory) { el.memoryError.hidden = true; loadMemory(); }
+  if (tab === "usage") loadUsage();
   if (stData) renderSettings();
   else loadSettings();
 }
@@ -100,12 +112,16 @@ function openSettings(tab) {
 function leaveSettings() {
   stTab = "";
   st.me.removeAttribute("aria-current");
+  el.openMemory.removeAttribute("aria-current");
 }
 
 function renderSettings() {
   if (stTab === "profile") renderProfile();
   if (stTab === "appearance") renderAppearance();
+  if (stTab === "voice") renderVoiceTab();
+  if (stTab === "model") renderModel();
   if (stTab === "prompts") renderPrompts();
+  if (stTab === "usage") renderLimits();
 }
 
 // ---- Profile ----
@@ -242,6 +258,153 @@ function renderPrompts() {
   }
 }
 
-// The memory count on the tab follows the sidebar's (app.js sets that).
-new MutationObserver(() => { $("memory-count-tab").textContent = el.memoryCount.textContent; })
-  .observe(el.memoryCount, { childList: true, characterData: true, subtree: true });
+// ---- Voice ----
+
+const vc = { pick: $("voice-pick"), speed: $("speed"), out: $("speed-out"), saved: $("st-voice").querySelector(".st-saved") };
+
+// moveVoiceFromDevice: the voice and speed used to be kept per browser.
+// The first load after that saves them to the account, once.
+async function moveVoiceFromDevice() {
+  const v = localStorage.getItem("voice"), sp = localStorage.getItem("speed");
+  if (!v && !sp) return;
+  const s = stSettings();
+  if (!s.voice && !s.speed) await saveSettings((n) => { if (v) n.voice = v; if (sp) n.speed = sp; });
+  localStorage.removeItem("voice");
+  localStorage.removeItem("speed");
+}
+
+function showSpeed() { vc.out.textContent = Number(vc.speed.value).toFixed(2) + "×"; }
+
+function renderVoiceTab() {
+  const s = stSettings();
+  if (!vc.pick.childElementCount) {
+    for (const v of stData.voices || []) {
+      const o = make("option", "", `${v.name} · ${v.accent}, ${v.about}`);
+      o.value = v.id;
+      vc.pick.append(o);
+    }
+  }
+  vc.pick.value = s.voice || stData.voice;
+  vc.speed.value = s.speed || stData.speed || "1";
+  showSpeed();
+}
+
+vc.pick.addEventListener("change", async () => {
+  const id = vc.pick.value;
+  await saveSettings((s) => { s.voice = id === stData.voice ? "" : id; }, vc.saved);
+  const name = vc.pick.selectedOptions[0].textContent.split(" · ")[0];
+  readAloud(`Hi, I'm ${name}. This is how I'll sound.`);
+});
+vc.speed.addEventListener("input", showSpeed);
+vc.speed.addEventListener("change", async () => {
+  const v = vc.speed.value;
+  await saveSettings((s) => { s.speed = Number(v) === Number(stData.speed) ? "" : v; }, vc.saved);
+  readAloud("This is how fast I'll talk.");
+});
+
+// ---- Model ----
+
+const md = { list: $("st-models"), effort: document.querySelector(".st-effort"), saved: $("st-model").querySelector(".st-saved") };
+
+function modelName(id) { return (MODELS.find((m) => m[0] === id) || [id, id])[1]; }
+
+function choice(cls, on, title, about, click) {
+  const b = make("button", cls);
+  b.type = "button";
+  b.setAttribute("role", "radio");
+  b.setAttribute("aria-checked", String(on));
+  b.append(make("strong", "", title));
+  if (about) b.append(make("small", "", about));
+  b.addEventListener("click", click);
+  return b;
+}
+
+function renderModel() {
+  const s = stSettings();
+  md.list.replaceChildren(
+    choice("st-choice", !s.model, "Hub default: " + modelName(stData.model), "Whatever the hub runs, now and later.", () => setModel({ model: "" })),
+    ...MODELS.map(([id, name, about]) => choice("st-choice", s.model === id, name, about, () => setModel({ model: id }))));
+  md.effort.replaceChildren(
+    ...[["", "Default (" + stData.effort + ")"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]].map(([e, label]) => {
+      const b = make("button", "", label);
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String((s.effort || "") === e));
+      b.addEventListener("click", () => setModel({ effort: e }));
+      return b;
+    }));
+}
+
+async function setModel(change) {
+  await saveSettings((s) => Object.assign(s, change), md.saved);
+  renderModel();
+}
+
+// ---- Usage ----
+
+const us = {
+  turns: $("us-turns"), turnsOf: $("us-turns-of"), turnsBar: $("us-turns-bar"),
+  cost: $("us-cost"), costOf: $("us-cost-of"), costBar: $("us-cost-bar"), resets: $("us-resets"),
+  today: $("us-today"), days: $("us-days"), dailyTurns: $("st-daily-turns"), dailyCost: $("st-daily-cost"),
+  turnsHelp: $("st-daily-turns-help"), saved: $("st-usage").querySelector(".st-saved"),
+};
+const SOURCES = { chat: "Conversations", leader: "Leaders", worker: "Workers" };
+const n0 = new Intl.NumberFormat();
+const dollars = (c) => "$" + (c < 0.01 && c > 0 ? c.toFixed(4) : c.toFixed(2));
+
+async function loadUsage() {
+  let u;
+  try { u = await (await api("/api/usage")).json(); } catch (_) { return; }
+  if (view !== "settings" || stTab !== "usage") return;
+  const d = u.days[0];
+  const bar = (i, part, whole) => {
+    const f = whole > 0 ? Math.min(1, part / whole) : 0;
+    i.style.width = (f * 100).toFixed(1) + "%";
+    i.classList.toggle("full", f >= 1);
+  };
+  us.turns.textContent = n0.format(d.turns);
+  us.turnsOf.textContent = "of " + n0.format(u.turn_limit) + (u.turn_limit < u.hub_turn_limit ? " (your limit)" : "");
+  bar(us.turnsBar, d.turns, u.turn_limit);
+  us.cost.textContent = dollars(d.cost);
+  us.costOf.textContent = u.cost_limit ? "of " + dollars(u.cost_limit) + " (your limit)" : "No spend limit";
+  us.costBar.parentElement.hidden = !u.cost_limit;
+  bar(us.costBar, d.cost, u.cost_limit);
+  const at = new Date(u.resets);
+  us.resets.textContent = "Counts reset at midnight UTC: " + at.toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) + " where you are.";
+
+  const head = (cols) => { const tr = make("tr"); for (const [c, l] of cols) { const th = make("th", l ? "l" : "", c); th.scope = "col"; tr.append(th); } return make("thead").appendChild(tr).parentElement; };
+  const row = (cells) => { const tr = make("tr"); for (const [c, l] of cells) tr.append(make("td", l ? "l" : "", c)); return tr; };
+  const body = make("tbody");
+  for (const r of d.rows) {
+    body.append(row([[SOURCES[r.source] || r.source, true], [modelName(r.model), true], [n0.format(r.in + r.cache_read + r.cache_write)],
+      [n0.format(r.out)], [r.searches ? n0.format(r.searches) : ""], [r.priced ? dollars(r.cost) : "not priced"]]));
+  }
+  if (!d.rows.length) { const tr = make("tr"); const td = make("td", "none", "Nothing yet today."); td.colSpan = 6; tr.append(td); body.append(tr); }
+  us.today.replaceChildren(head([["Where", true], ["Model", true], ["Input"], ["Output"], ["Searches"], ["Cost"]]), body);
+
+  const days = make("tbody");
+  for (const x of u.days) {
+    const label = new Date(x.day + "T12:00:00Z").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+    const tokens = x.rows.reduce((t, r) => t + r.in + r.cache_read + r.cache_write + r.out, 0);
+    days.append(row([[label, true], [n0.format(x.turns)], [n0.format(tokens)], [dollars(x.cost)]]));
+  }
+  us.days.replaceChildren(head([["Day (UTC)", true], ["Turns"], ["Tokens"], ["Cost"]]), days);
+}
+
+function renderLimits() {
+  const s = stSettings();
+  us.dailyTurns.max = stData.turn_limit;
+  us.dailyTurns.placeholder = "The hub's: " + stData.turn_limit;
+  us.turnsHelp.textContent = "A turn is a message you send: a conversation, a Leader message or a worker chat. Up to the hub's limit of " + stData.turn_limit + "; empty is that.";
+  if (document.activeElement !== us.dailyTurns) us.dailyTurns.value = s.daily_turns || "";
+  if (document.activeElement !== us.dailyCost) us.dailyCost.value = s.daily_cost || "";
+}
+
+us.dailyTurns.addEventListener("change", async () => {
+  const n = Math.floor(Number(us.dailyTurns.value) || 0);
+  if (await saveSettings((s) => { s.daily_turns = n >= stData.turn_limit ? 0 : Math.max(0, n); }, us.saved)) { renderLimits(); loadUsage(); }
+});
+us.dailyCost.addEventListener("change", async () => {
+  const c = Math.max(0, Number(us.dailyCost.value) || 0);
+  if (await saveSettings((s) => { s.daily_cost = c; }, us.saved)) { renderLimits(); loadUsage(); }
+});

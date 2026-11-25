@@ -16,7 +16,6 @@ const el = {
   voice: $("voice"), muteMic: $("mute-mic"), muteAgent: $("mute-agent"),
   settings: $("settings"), settingsMenu: $("settings-menu"),
   interrupt: $("interrupt"), showTimings: $("show-timings"),
-  speed: $("speed"), speedOut: $("speed-out"), voicePick: $("voice-pick"),
   openMemory: $("open-memory"), memoryCount: $("memory-count"),
   memoryList: $("memory-list"), memoryEmpty: $("memory-empty"), memoryAdd: $("memory-add"),
   memoryInput: $("memory-input"), memoryError: $("memory-error"),
@@ -261,13 +260,11 @@ function whenQuiet(f) {
   tick();
 }
 
-// voiceQuery is the voice and speed picked in Settings; nothing picked means
-// the server's defaults.
+// voiceQuery names a voice only to preview it: otherwise the server reads
+// in the voice and speed saved in Settings (or its own defaults).
 function voiceQuery(voice) {
   const q = new URLSearchParams();
-  const v = voice || localStorage.getItem("voice");
-  if (v) q.set("voice", v);
-  if (localStorage.getItem("speed")) q.set("speed", localStorage.getItem("speed"));
+  if (voice) q.set("voice", voice);
   return q;
 }
 
@@ -823,6 +820,8 @@ async function loadBackup() {
 }
 el.settings.addEventListener("click", (e) => { e.stopPropagation(); toggleSettings(); });
 el.settingsMenu.addEventListener("click", (e) => e.stopPropagation());
+// The Voice settings link leaves the menu for the Settings page.
+el.settingsMenu.querySelector(".menu-link").addEventListener("click", () => toggleSettings(false));
 document.addEventListener("click", () => toggleSettings(false));
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
@@ -837,37 +836,6 @@ function bindSwitch(box, key, apply) {
 }
 bindSwitch(el.interrupt, "interrupt");
 bindSwitch(el.showTimings, "showTimings", (on) => document.body.classList.toggle("timings-on", on));
-
-// Voice speed: the slider starts at what was picked here, or at the
-// server's default once /api/me says what that is.
-function showSpeed() { el.speedOut.textContent = Number(el.speed.value).toFixed(2) + "×"; }
-function initSpeed(serverDefault) {
-  el.speed.value = localStorage.getItem("speed") || serverDefault || "1";
-  showSpeed();
-}
-el.speed.addEventListener("input", showSpeed);
-el.speed.addEventListener("change", () => localStorage.setItem("speed", el.speed.value));
-initSpeed();
-
-// Voice picker: filled from /api/me. Picking one saves it and plays a
-// sample in it, at the chosen speed.
-function initVoices(list, serverDefault) {
-  el.voicePick.textContent = "";
-  for (const v of list || []) {
-    const o = make("option", "", `${v.name} · ${v.accent}, ${v.about}`);
-    o.value = v.id;
-    el.voicePick.appendChild(o);
-  }
-  el.voicePick.value = localStorage.getItem("voice") || serverDefault || "";
-}
-el.voicePick.addEventListener("change", () => {
-  localStorage.setItem("voice", el.voicePick.value);
-  const name = el.voicePick.selectedOptions[0].textContent.split(" · ")[0];
-  readAloud(`Hi, I'm ${name}. This is how I'll sound.`);
-});
-el.speed.addEventListener("change", () => {
-  readAloud("This is how fast I'll talk.");
-});
 
 function closeDrawer() {
   document.body.classList.remove("drawer-open");
@@ -885,7 +853,7 @@ el.newChat.addEventListener("click", () => newConversation());
 // ---- memory ----
 
 // memoryChip shows a fact the agent saved or forgot under its reply. A click
-// opens Settings at Memory.
+// opens the Memory page.
 function memoryChip(text) {
   const m = make("button", "chip memory");
   m.type = "button";
@@ -921,7 +889,7 @@ async function loadMemory() {
   el.memoryEmpty.hidden = ms.length > 0;
 }
 
-// Memory is a tab of the Settings page (settings.js).
+// Memory is a page of its own (settings.js), opened from the sidebar.
 function openMemory() { openSettings("memory"); }
 
 el.openMemory.addEventListener("click", openMemory);
@@ -956,8 +924,6 @@ async function init() {
       el.who.textContent = me.name;
       el.avatar.textContent = (me.name || "?").slice(0, 1);
     }
-    initSpeed(me.speed);
-    initVoices(me.voices, me.voice);
   } catch (_) {}
   loadSettings();
   await loadList();

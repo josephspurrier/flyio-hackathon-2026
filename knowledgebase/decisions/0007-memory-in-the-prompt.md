@@ -20,7 +20,7 @@ Denver") without making every turn slower.
   a call made before any text gets a second round.
 - At most 100 facts of 200 characters (about 5k tokens at most). Duplicates
   are kept once.
-- The Memory panel lists, adds and deletes facts; replies show a
+- The Memory page (`#/memory`, from the sidebar) lists, adds and deletes facts; replies show a
   "Remembered" chip, saved with the message and redrawn on reopen.
 
 ## Evidence

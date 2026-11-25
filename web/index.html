@@ -88,8 +88,10 @@
     <nav id="settings-nav" class="seg" aria-label="Settings sections" hidden>
       <a href="#/settings/profile" data-tab="profile">Profile</a>
       <a href="#/settings/appearance" data-tab="appearance">Appearance</a>
+      <a href="#/settings/voice" data-tab="voice">Voice</a>
+      <a href="#/settings/model" data-tab="model">Model</a>
       <a href="#/settings/prompts" data-tab="prompts">Prompts</a>
-      <a href="#/settings/memory" data-tab="memory">Memory<span id="memory-count-tab" class="count"></span></a>
+      <a href="#/settings/usage" data-tab="usage">Usage</a>
     </nav>
     <button type="button" class="icon-btn" id="project-edit" title="Edit the name and description" aria-label="Edit the project" hidden><svg><use href="#i-edit"/></svg></button>
     <button type="button" class="icon-btn" id="project-delete" title="Delete this project" aria-label="Delete this project" hidden><svg><use href="#i-trash"/></svg></button>
@@ -182,6 +184,64 @@
       </div>
       <p class="st-saved" aria-live="polite"></p>
     </section>
+    <section id="st-voice" class="st-tab" hidden>
+      <div class="st-field">
+        <label for="voice-pick">Voice</label>
+        <select id="voice-pick"></select>
+        <small>Every reply read aloud: conversations, Leaders and worker chats. Saved to your account. Plays a sample when changed.</small>
+      </div>
+      <div class="st-field">
+        <label for="speed" class="st-speed">Speed <output id="speed-out"></output></label>
+        <input type="range" id="speed" min="0.7" max="1.5" step="0.05">
+        <small>Plays a sample when changed.</small>
+      </div>
+      <label class="switch st-switch"><input type="checkbox" id="interrupt"><span class="track"></span>
+        <span><strong>Let me talk over it</strong><small>Interrupt a reply by speaking. Use headphones, or it hears itself. Kept on this device only, since it depends on whether you wear headphones here.</small></span></label>
+      <p class="st-saved" aria-live="polite"></p>
+    </section>
+    <section id="st-model" class="st-tab" hidden>
+      <p class="hint">The model behind your conversations on the home screen, typed or spoken. Projects' Leaders and workers keep the hub's.</p>
+      <div class="st-field">
+        <strong id="st-model-label">Model</strong>
+        <div class="st-choices" id="st-models" role="radiogroup" aria-labelledby="st-model-label"></div>
+      </div>
+      <div class="st-field">
+        <strong id="st-effort-label">Effort</strong>
+        <div class="seg st-theme st-effort" role="radiogroup" aria-labelledby="st-effort-label"></div>
+        <small>How much it thinks before answering. Higher can answer harder questions, but is slower to start speaking and costs more.</small>
+      </div>
+      <p class="st-saved" aria-live="polite"></p>
+    </section>
+    <section id="st-usage" class="st-tab" hidden>
+      <div class="stat-row">
+        <div class="stat"><small>Turns today</small><strong id="us-turns">0</strong><span id="us-turns-of"></span>
+          <div class="meter" aria-hidden="true"><i id="us-turns-bar"></i></div></div>
+        <div class="stat"><small>Estimated spend today</small><strong id="us-cost">$0.00</strong><span id="us-cost-of"></span>
+          <div class="meter" aria-hidden="true"><i id="us-cost-bar"></i></div></div>
+      </div>
+      <p class="hint" id="us-resets"></p>
+      <div class="st-field">
+        <strong>Today, by where it went</strong>
+        <div class="table-wrap"><table class="usage-table" id="us-today"></table></div>
+        <small>Cost is estimated from list prices, not a bill. A worker reports only its output tokens, so its cost is low.</small>
+      </div>
+      <div class="st-field">
+        <strong>Last 7 days</strong>
+        <div class="table-wrap"><table class="usage-table" id="us-days"></table></div>
+      </div>
+      <h3 class="st-h">Daily limits</h3>
+      <div class="st-field">
+        <label for="st-daily-turns">Turns per day</label>
+        <input type="number" id="st-daily-turns" min="1" step="1" inputmode="numeric">
+        <small id="st-daily-turns-help">A turn is a message you send: a conversation, a Leader message or a worker chat. Empty is the hub's limit.</small>
+      </div>
+      <div class="st-field">
+        <label for="st-daily-cost">Spend per day, in dollars</label>
+        <input type="number" id="st-daily-cost" min="0" step="0.5" inputmode="decimal" placeholder="No limit">
+        <small>Once today's estimate reaches it, new turns are refused until midnight UTC. A worker already on a ticket finishes it.</small>
+      </div>
+      <p class="st-saved" aria-live="polite"></p>
+    </section>
     <section id="st-prompts" class="st-tab" hidden>
       <p class="hint">The system prompt is the standing instruction each model gets before anything you say. Edit one to change how it behaves; Reset puts the built-in one back. A prompt you have not changed follows the built-in one as it improves.</p>
       <div id="st-prompt-list"></div>
@@ -217,18 +277,8 @@
           <div class="menu-anchor">
             <button type="button" id="settings" class="icon-btn" title="Settings" aria-haspopup="true" aria-expanded="false"><svg><use href="#i-settings"/></svg></button>
             <div id="settings-menu" class="popover" hidden>
-              <label class="switch"><input type="checkbox" id="interrupt"><span class="track"></span>
-                <span><strong>Let me talk over it</strong><small>Interrupt a reply by speaking. Use headphones, or it hears itself.</small></span></label>
-              <div class="field">
-                <label for="voice-pick"><strong>Voice</strong></label>
-                <select id="voice-pick"></select>
-                <small>Plays a sample when changed.</small>
-              </div>
-              <div class="slider">
-                <label for="speed"><strong>Voice speed</strong><output id="speed-out"></output></label>
-                <input type="range" id="speed" min="0.7" max="1.5" step="0.05">
-                <small>Plays a sample when changed.</small>
-              </div>
+              <a class="field menu-link" href="#/settings/voice"><strong>Voice settings</strong>
+                <small>The voice, its speed, and talking over a reply.</small></a>
               <label class="switch"><input type="checkbox" id="show-timings"><span class="track"></span>
                 <span><strong>Show timings</strong><small>Latency of each reply, under it.</small></span></label>
               <div class="field backup" id="backup" hidden>

@@ -96,6 +96,7 @@ type leaderRunner struct {
 	workers  *drivers
 	model    leaderModel    // nil: the fake Leader
 	settings *settingsStore // the owner's own Leader prompt; nil is the built-in one
+	usage    *usageStore    // the Leader's tokens, per owner; nil in tests
 	mu       sync.Mutex
 	locks    map[string]*sync.Mutex // one turn at a time per project
 }
@@ -216,6 +217,7 @@ func (l *leaderRunner) claude(ctx context.Context, owner, projectID string, p *p
 			return "", actions, err
 		}
 		msg, err := l.model.next(ctx, orDefault(l.settings.get(owner).Prompts.Leader, leaderPrompt), l.board(owner, p), msgs, stream)
+		l.usage.addMessage(owner, "leader", msg)
 		if err != nil {
 			return text.String(), actions, err
 		}

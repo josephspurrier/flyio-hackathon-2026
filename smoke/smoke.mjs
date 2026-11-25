@@ -507,10 +507,46 @@ await evaluate(`(() => { const t = document.getElementById("st-prompt-chat"); t.
 await sleep(500);
 saved = (await (await call("/api/settings")).json()).settings;
 saved.prompts?.chat === "Be terse." ? pass("a prompt saves") : fail("prompt: " + JSON.stringify(saved));
-await evaluate(`location.hash = "#/settings/memory"`);
+// Voice: the voice and speed save to the account, not the browser.
+await evaluate(`location.hash = "#/settings/voice"`);
 await sleep(500);
-const mem = await evaluate(`({ shown: !document.getElementById("st-memory").hidden, dialog: !!document.querySelector("dialog#memory") })`);
-mem.shown && !mem.dialog ? pass("Memory is a Settings tab, not a dialog") : fail("memory: " + JSON.stringify(mem));
+const vopts = await evaluate(`[...document.querySelectorAll("#voice-pick option")].map((o) => o.value)`);
+await evaluate(`(() => { const p = document.getElementById("voice-pick"); p.value = ${JSON.stringify(vopts.at(-1))}; p.dispatchEvent(new Event("change")); })()`);
+await sleep(500);
+await evaluate(`(() => { const r = document.getElementById("speed"); r.value = "0.9"; r.dispatchEvent(new Event("change")); })()`);
+await sleep(500);
+saved = (await (await call("/api/settings")).json()).settings;
+const vmenu = await evaluate(`({ pick: !!document.querySelector("#settings-menu #voice-pick"), talk: !!document.querySelector("#st-voice #interrupt"), local: localStorage.getItem("voice") })`);
+saved.voice === vopts.at(-1) && saved.speed === "0.9" && !vmenu.pick && vmenu.talk && !vmenu.local ? pass("voice and speed save to the account, in the Voice tab") : fail("voice: " + JSON.stringify({ saved, vmenu }));
+// Model: conversations' model and effort.
+await evaluate(`location.hash = "#/settings/model"`);
+await sleep(500);
+await evaluate(`[...document.querySelectorAll("#st-models .st-choice")].find((b) => b.textContent.startsWith("Haiku")).click()`);
+await sleep(400);
+await evaluate(`[...document.querySelectorAll(".st-effort button")].find((b) => b.textContent === "High").click()`);
+await sleep(400);
+saved = (await (await call("/api/settings")).json()).settings;
+saved.model === "claude-haiku-5-5" && saved.effort === "high" ? pass("the conversations' model and effort save") : fail("model: " + JSON.stringify(saved));
+// Usage: today's turns and tokens, and a daily limit that refuses a turn.
+await evaluate(`location.hash = "#/settings/usage"`);
+await until("the usage table", async () => await evaluate(`document.querySelectorAll("#us-today tbody tr").length > 0 && document.getElementById("us-turns").textContent !== "0"`));
+const use = await evaluate(`({ turns: document.getElementById("us-turns").textContent, of: document.getElementById("us-turns-of").textContent, rows: document.getElementById("us-today").textContent, days: document.querySelectorAll("#us-days tbody tr").length })`);
+use.rows.includes("Conversations") && use.days === 7 && /^of /.test(use.of) ? pass("Usage shows today's turns, tokens by where they went and 7 days") : fail("usage: " + JSON.stringify(use));
+const usedNow = (await (await call("/api/usage")).json()).days[0].turns;
+await evaluate(`(() => { const i = document.getElementById("st-daily-turns"); i.value = "${usedNow}"; i.dispatchEvent(new Event("change")); })()`);
+await sleep(500);
+const capped = await call("/api/turn", { method: "POST", headers: { "Content-Type": "text/plain" }, body: "hello" });
+const cappedText = (await capped.text()).trim();
+capped.status === 429 && cappedText.includes(`${usedNow} turns`) ? pass("a daily turn limit refuses the next turn") : fail("limit: " + capped.status + " " + cappedText);
+if (process.env.SHOTS) {
+  const { result } = await cdp("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(process.env.SHOTS, "settings-usage-1400.png"), Buffer.from(result.data, "base64"));
+}
+// Memory: its own page from the sidebar, not a Settings tab.
+await evaluate(`document.getElementById("open-memory").click()`);
+await sleep(500);
+const mem = await evaluate(`({ hash: location.hash, shown: !document.getElementById("st-memory").hidden, tabs: !document.getElementById("settings-nav").hidden, tab: !!document.querySelector('#settings-nav [data-tab="memory"]'), title: document.getElementById("title").textContent })`);
+mem.hash === "#/memory" && mem.shown && !mem.tabs && !mem.tab && mem.title === "Memory" ? pass("Memory is its own page, not a Settings tab") : fail("memory: " + JSON.stringify(mem));
 await call("/api/settings", { method: "POST", headers: json, body: JSON.stringify({ prompts: {} }) });
 await evaluate(`localStorage.removeItem("appearance")`);
 pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");

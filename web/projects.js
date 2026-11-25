@@ -191,7 +191,8 @@ function showView() {
   const settings = view === "settings";
   el.scroll.hidden = page || settings;
   pj.page.hidden = !page;
-  st.page.hidden = st.nav.hidden = !settings;
+  st.page.hidden = !settings;
+  st.nav.hidden = !settings || stTab === "memory";
   pj.composer.hidden = view === "new" || settings;
   wk.anchor.hidden = wk.state.hidden = view !== "worker";
   if (view !== "worker") toggleWorkerMenu(false);

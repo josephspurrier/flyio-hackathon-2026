@@ -20,7 +20,7 @@ Deepgram and Anthropic credit.
 - `SameSite=Strict`: only this page calls the API, which closes off CSRF.
 - 10 failed logins per address per 15 minutes, using the address the
   Sprite proxy appended (earlier forwarded-for entries could be forged).
-- `TURN_LIMIT` turns per user per day (200).
+- `TURN_LIMIT` turns per user per day (200), counted in `data/usage` so a restart keeps the count; a user may set a lower limit and a dollar limit in Settings ([ADR 0011](0011-settings-page.md)).
 
 ## Consequences
 

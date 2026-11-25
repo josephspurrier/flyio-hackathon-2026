@@ -59,6 +59,15 @@ var memoryToolDefs = []anthropic.ToolUnionParam{
 // prompt (empty is systemPrompt).
 type prefs struct {
 	TZ, Name, Prompt string
+	Model, Effort    string // empty is the hub's MODEL and EFFORT
+	// spent is told each model round's usage (usage.go); nil in tests.
+	spent func(*anthropic.Message)
+}
+
+func (p prefs) spend(m *anthropic.Message) {
+	if p.spent != nil {
+		p.spent(m)
+	}
 }
 
 func (p prefs) named() string {
@@ -146,7 +155,7 @@ func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, yo
 	// round, to write the reply.
 	for round := 0; round < 3; round++ {
 		stream := c.client.Messages.NewStreaming(ctx, anthropic.MessageNewParams{
-			Model:     anthropic.Model(c.cfg.Model),
+			Model:     anthropic.Model(orDefault(you.Model, c.cfg.Model)),
 			MaxTokens: 2048,
 			System: []anthropic.TextBlockParam{{
 				Text:         orDefault(you.Prompt, systemPrompt),
@@ -156,7 +165,7 @@ func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, yo
 				Text: "It is now " + time.Now().In(loc).Format("Monday, January 2, 2006, 3:04 PM") +
 					" where the user is (" + loc.String() + ").\n\n" + you.named() + memoryPrompt(known),
 			}},
-			OutputConfig: anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(c.cfg.Effort)},
+			OutputConfig: anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(orDefault(you.Effort, c.cfg.Effort))},
 			Tools:        tools,
 			Messages:     msgs,
 		})
@@ -192,6 +201,8 @@ func (c *claude) Reply(ctx context.Context, history []anthropic.MessageParam, yo
 				}
 			}
 		}
+		// Counted even when the round failed: its input was still paid for.
+		you.spend(&msg)
 		if err := stream.Err(); err != nil {
 			return strings.TrimSpace(full.String()), err
 		}
@@ -245,6 +256,8 @@ type fakeBrain struct{}
 
 func (fakeBrain) Reply(ctx context.Context, history []anthropic.MessageParam, you prefs, mem memoryTools, out chan<- piece) (string, error) {
 	defer close(out)
+	// Some usage, so the Usage tab has a row to show (unpriced: "fake").
+	you.spend(&anthropic.Message{Model: "fake", Usage: anthropic.Usage{InputTokens: 1200, OutputTokens: 40}})
 	reply := "Got it. This is a fake reply, so you can test the page without any keys. Turn off fake mode to talk to Claude."
 	// Say "search" to see how the page shows a web search.
 	var last string

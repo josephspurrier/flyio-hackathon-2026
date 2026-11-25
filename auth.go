@@ -28,16 +28,10 @@ type auth struct {
 
 	mu       sync.Mutex
 	failures map[string][]time.Time
-	turns    map[string]dayCount
-}
-
-type dayCount struct {
-	day string
-	n   int
 }
 
 func newAuth(cfg config) *auth {
-	return &auth{cfg: cfg, failures: map[string][]time.Time{}, turns: map[string]dayCount{}}
+	return &auth{cfg: cfg, failures: map[string][]time.Time{}}
 }
 
 // check compares against every login in constant time per entry, so timing
@@ -131,23 +125,6 @@ func (a *auth) fail(ip string) {
 	a.mu.Lock()
 	a.failures[ip] = append(a.failures[ip], time.Now())
 	a.mu.Unlock()
-}
-
-// spend counts one turn against the user's daily limit.
-func (a *auth) spend(name string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	day := time.Now().UTC().Format("2006-01-02")
-	c := a.turns[name]
-	if c.day != day {
-		c = dayCount{day: day}
-	}
-	if c.n >= a.cfg.TurnLimit {
-		return false
-	}
-	c.n++
-	a.turns[name] = c
-	return true
 }
 
 func isHTTPS(r *http.Request) bool {
