@@ -155,7 +155,8 @@ func (w *worker) drain(ctx context.Context) {
 			w.trail = nil
 			w.mu.Unlock()
 			mctx, cancel := context.WithCancel(ctx)
-			Hold(mctx, "worker-run")
+			Progress()
+			Hold(mctx, "worker-run", Working)
 			stopped := w.watchStop(mctx, cancel, id)
 			last, err = w.handle(mctx, m)
 			cancel()
@@ -239,6 +240,7 @@ func (w *worker) emit(e Event) {
 	if e.At.IsZero() {
 		e.At = time.Now().UTC()
 	}
+	Progress()
 	b, _ := json.Marshal(e)
 	b = append(b, '\n')
 	w.mu.Lock()
@@ -849,6 +851,7 @@ func (c *claude) next(ctx context.Context, chat bool, msgs []anthropic.MessagePa
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	defer Busy()() // bounded by the timeout above, so a hang holds the Sprite at most that long
 	msg, err := c.client.Messages.New(ctx, p)
 	// Drop the breakpoint again: only the newest message may carry one, or
 	// the request soon has more than the four allowed.
@@ -1031,6 +1034,7 @@ func runTool(ctx context.Context, repo, name string, in map[string]any) (string,
 func shell(ctx context.Context, dir, command string, limit time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	defer Busy()()
 	cmd := exec.CommandContext(ctx, "bash", "-c", command)
 	cmd.Dir = dir
 	// Its own process group, killed whole: a stop or a timeout also ends
@@ -1063,6 +1067,7 @@ func (w *worker) git(ctx context.Context, dir string, args ...string) (string, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	defer Busy()()
 	cmd := exec.CommandContext(ctx, "git", append(pre, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")

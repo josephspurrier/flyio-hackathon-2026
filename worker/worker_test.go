@@ -308,3 +308,25 @@ func TestBriefNote(t *testing.T) {
 		t.Errorf("ticket prompt has no brief: %q", p)
 	}
 }
+
+// The hold is refreshed only while the run shows progress: a command or a
+// model call in flight, or an event within quiet.
+func TestWorking(t *testing.T) {
+	lastProgress.Store(time.Now().Add(-2 * quiet).UnixNano())
+	if Working() {
+		t.Fatal("a quiet run counts as working")
+	}
+	done := Busy()
+	if !Working() {
+		t.Fatal("a running command does not count")
+	}
+	done()
+	if !Working() {
+		t.Fatal("a command just ended does not count as progress")
+	}
+	lastProgress.Store(time.Now().Add(-2 * quiet).UnixNano())
+	Progress()
+	if !Working() {
+		t.Fatal("an event does not count")
+	}
+}

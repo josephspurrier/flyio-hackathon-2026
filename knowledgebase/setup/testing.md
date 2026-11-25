@@ -31,7 +31,8 @@ checks the hub refuses an idle worker, writes the stop file with the
 ticket's id, on `stopped` blocks the ticket, turns the worker off and logs
 the run's tokens, and then that a chat message becomes a `resume` of that
 ticket. `TestTicketOrder`
-covers `place` and `prioritize`.
+covers `place` and `prioritize`. `TestWorking` checks the hold's progress
+test: a quiet run is not working, a command in flight or an event is.
 
 ## The page (`make smoke`)
 

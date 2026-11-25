@@ -201,9 +201,19 @@ SDK models projects, tickets or decisions, so that is our own state.
   timeouts) until a `sprite exec` woke it. The Sprites Tasks API is the
   documented hold (docs.fly.io/sprites/keeping-sprites-running): while a
   named task is live the Sprite runs. `worker.Hold` POSTs a task with a
-  5 minute expiry to `/.sprite/api.sock` and refreshes it every minute
-  until the run ends, then deletes it; a crashed holder lets the Sprite
-  sleep within 5 minutes. Each worker run holds its Sprite
+  1 minute expiry to `/.sprite/api.sock`, refreshes it every 20 s (two
+  refreshes may fail before a working run's task lapses) and deletes it
+  when the run ends; stopping the service ends the run, so the hub's stop
+  in `follow` removes it too. A refresh also asks whether the run is
+  working (`worker.Working`): a command, git call or model call in flight
+  (each under its own time limit: the command's, 2 min, 5 min), or an
+  event within the last 3 minutes. A process that is alive but stuck
+  stops refreshing and the task lapses, so a hang costs at most its own
+  timeout plus a minute, and a crash at most a minute. Measured
+  2026-11-25 on the worker: a 1 minute task kept the Sprite "running"
+  until its `expires_at` and it was "warm" (paused) one second later;
+  polling its status through the API (`GET /v1/sprites/<name>`) did not
+  wake it. No hub-side delete is needed for that reason. Each worker run holds its Sprite
   (`worker-run`), and the hub's dispatcher holds its own (`hub-workers`)
   while any worker has a ticket or a chat, since a paused hub reads no
   outbox and assigns nothing.

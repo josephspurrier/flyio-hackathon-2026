@@ -72,7 +72,9 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
 - **Workers stay awake while they work.** A Sprite pauses about 30 s
   after its last activity, and running commands and model calls do not
   count. Each run holds its worker Sprite up with the Sprites Tasks API,
-  and the hub holds its own Sprite up while any worker is busy.
+  and the hub holds its own Sprite up while any worker is busy. The hold
+  is a 1 minute task refreshed only while the run makes progress, so an
+  idle, crashed or hung worker goes back to sleep within minutes.
 - **The Leader offers to start workers.** When tickets are ready and no
   worker is on, the Leader ends its reply with "Shall I start worker 1?"
   (or asks you to add one); say yes and it turns the worker on

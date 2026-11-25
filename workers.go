@@ -445,7 +445,7 @@ func (d *drivers) run(ctx context.Context) {
 		switch {
 		case busy && release == nil:
 			hold, cancel := context.WithCancel(ctx)
-			worker.Hold(hold, "hub-workers")
+			worker.Hold(hold, "hub-workers", nil)
 			release = cancel
 		case !busy && release != nil:
 			release()
