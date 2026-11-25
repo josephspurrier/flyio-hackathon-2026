@@ -272,6 +272,29 @@ function renderDecisions() {
   }
 }
 
+// richText shows `code` spans and links in Leader and worker text, built
+// as nodes (never innerHTML: the text comes from the model). A GitHub
+// commit link reads as "commit abc1234" instead of a 40-character hash.
+function richText(text) {
+  const p = make("p");
+  for (const part of String(text).split(/(`[^`\n]+`|https?:\/\/[^\s<>"')]+)/)) {
+    if (!part) continue;
+    if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) {
+      p.append(make("code", "", part.slice(1, -1)));
+    } else if (/^https?:\/\//.test(part)) {
+      const url = part.replace(/[.,;:]+$/, "");
+      const a = make("a", "", url);
+      a.href = url; a.target = "_blank"; a.rel = "noopener";
+      const c = url.match(/\/commit\/([0-9a-f]{7})[0-9a-f]*$/);
+      if (c) a.textContent = "commit " + c[1];
+      p.append(a, part.slice(url.length));
+    } else {
+      p.append(part);
+    }
+  }
+  return p;
+}
+
 function renderLeader() {
   const atBottom = pj.leaderLog.scrollHeight - pj.leaderLog.scrollTop - pj.leaderLog.clientHeight < 40;
   pj.leaderLog.replaceChildren();
@@ -280,9 +303,14 @@ function renderLeader() {
   }
   for (const x of project.leader || []) {
     const m = make("div", "lmsg " + x.from);
-    if (x.from === "event") m.append(make("span", "from", "update"));
-    m.append(make("p", "", x.text));
-    for (const a of x.actions || []) m.append(make("span", "chip", a));
+    if (x.from === "event") m.append(make("span", "from", "Update"));
+    if (x.from === "leader") m.append(make("span", "from", "Leader"));
+    m.append(richText(x.text));
+    if (x.actions?.length) {
+      const row = make("div", "lacts");
+      for (const a of x.actions) row.append(make("span", "chip", a));
+      m.append(row);
+    }
     pj.leaderLog.append(m);
   }
   if (leaderBusy) pj.leaderLog.append(document.getElementById("tpl-thinking").content.cloneNode(true));
@@ -295,6 +323,7 @@ pj.leaderForm.addEventListener("submit", async (e) => {
   if (!text || leaderBusy) return;
   leaderBusy = true;
   pj.leaderInput.value = "";
+  growLeaderInput();
   project.leader = [...(project.leader || []), { from: "user", text }];
   renderLeader();
   try { project = await post(`/api/projects/${project.id}/leader`, { text }); }
@@ -303,6 +332,13 @@ pj.leaderForm.addEventListener("submit", async (e) => {
   render();
   loadProjects();
 });
+// The input grows with what is typed, up to the CSS max-height.
+function growLeaderInput() {
+  pj.leaderInput.style.height = "auto";
+  pj.leaderInput.style.height = pj.leaderInput.scrollHeight + "px";
+}
+pj.leaderInput.addEventListener("input", growLeaderInput);
+
 pj.leaderInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); pj.leaderForm.requestSubmit(); }
 });
