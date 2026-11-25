@@ -618,7 +618,7 @@ el.composer.addEventListener("submit", (e) => {
   if (inflight || sources.length) { stopReply(); idleStatus(); return; }
   submitText();
 });
-el.input.addEventListener("input", () => { autosize(); updateSend(); showSlash(); });
+el.input.addEventListener("input", () => { autosize(); updateSend(); showSlash(true); });
 el.input.addEventListener("keydown", (e) => {
   if (slashKey(e)) return;
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {

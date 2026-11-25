@@ -434,3 +434,4 @@ a.wdot { display: inline-block; }
 .slash-item.on, .slash-item:hover { background: var(--panel); }
 .slash-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 .slash-help { color: var(--muted); font-size: 13px; }
+.slash-row { margin-top: 4px; }

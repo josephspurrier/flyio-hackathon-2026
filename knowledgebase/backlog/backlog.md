@@ -17,7 +17,7 @@ Each item names its first concrete step.
   worker's menus that opens one read-only. The worker log is cut back to
   its newest 400 lines past 1 MB (`wlogMax`), so old sessions can vanish:
   keep them in their own files, or mirror them to the bucket, first.
-  More slash commands to follow the same path: `/help`, `/model`,
+  More slash commands to follow the same path: `/model`,
   `/compact` (summarize the session into one post instead of dropping it).
 
 - [ ] **Show the Leader's tool rounds while they run.** A Leader turn that

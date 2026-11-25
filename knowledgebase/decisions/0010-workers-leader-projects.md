@@ -154,7 +154,9 @@ SDK models projects, tickets or decisions, so that is our own state.
   itself; the worker page polls the project list with the workers for it.
 - **`/clear` starts a new session without deleting the old one.** The
   composer runs a message that is exactly a known command (`web/slash.js`;
-  typing `/` lists them). On a project it appends a `clear` post to the
+  typing `/` lists them with the top match highlighted; Enter or Tab
+  fills it in and Enter on a whole command runs it, so a command is
+  never run by a half-typed prefix; `/help` lists them in the log). On a project it appends a `clear` post to the
   Leader's conversation, and `currentSession` (the Leader's history) and
   `leaderPosts` (the page) read only what follows the last one. On a
   worker it empties the Sprite's `state/chat.json` (the worker's chat

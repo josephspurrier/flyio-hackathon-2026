@@ -260,7 +260,16 @@ const TYPE = (t) => `(() => { const i = document.getElementById("input"); i.focu
 const SUBMIT = `document.getElementById("input").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`;
 await evaluate(TYPE("/"));
 const menu = await evaluate(`(() => { const s = document.getElementById("slash"); return s.hidden ? null : s.textContent; })()`);
-menu && menu.includes("/clear") ? pass("typing / shows the commands") : fail("slash menu: " + JSON.stringify(menu));
+menu && menu.includes("/clear") && menu.includes("/help") ? pass("typing / shows the commands") : fail("slash menu: " + JSON.stringify(menu));
+const top = await evaluate(`document.querySelector("#slash .slash-item")?.classList.contains("on")`);
+top ? pass("the top match is highlighted") : fail("no highlighted command");
+await evaluate(TYPE("/he"));
+await evaluate(SUBMIT);
+const filled = await evaluate(`({ v: document.getElementById("input").value, hidden: document.getElementById("slash").hidden })`);
+filled.v === "/help" && filled.hidden ? pass("Enter fills in the command") : fail("fill: " + JSON.stringify(filled));
+await evaluate(SUBMIT);
+const helped = await evaluate(`({ v: document.getElementById("input").value, log: [...document.querySelectorAll("#log .msg.event")].pop()?.textContent || "" })`);
+helped.v === "" && helped.log.includes("/clear") ? pass("Enter again runs it: /help lists the commands") : fail("help: " + JSON.stringify(helped));
 await evaluate(TYPE("/clear"));
 await evaluate(SUBMIT);
 try {

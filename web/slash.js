@@ -1,10 +1,12 @@
 // Slash commands typed in the composer. A message that is exactly a
 // known command ("/clear") runs it instead of being sent; anything else
 // starting with "/" (a path, say) is sent as typed. Typing "/" opens a
-// menu of the commands that match.
+// menu of the commands that match, the first highlighted: Enter or Tab
+// fills in the rest, and Enter on a whole command runs it.
 
 const slashCommands = [
   { name: "clear", help: "Clear the screen and start a new session", run: slashClear },
+  { name: "help", help: "List the commands", run: slashHelp },
 ];
 
 const slashEl = $("slash");
@@ -15,7 +17,9 @@ function slashMatches() {
   return m ? slashCommands.filter((c) => c.name.startsWith(m[1].toLowerCase())) : [];
 }
 
-function showSlash() {
+// showSlash redraws the menu; reset (on typing) highlights the top match.
+function showSlash(reset) {
+  if (reset) slashPick = 0;
   const list = slashMatches();
   slashEl.hidden = !list.length;
   slashPick = Math.min(slashPick, Math.max(0, list.length - 1));
@@ -25,17 +29,20 @@ function showSlash() {
     row.type = "button";
     row.setAttribute("role", "option");
     row.append(make("span", "slash-name", "/" + c.name), make("span", "slash-help", c.help));
-    row.addEventListener("mousedown", (e) => { e.preventDefault(); slashPick = i; slashChoose(); });
+    row.addEventListener("mousedown", (e) => { e.preventDefault(); slashPick = i; slashFill(); });
     slashEl.append(row);
   });
 }
 
-function slashChoose() {
+// slashFill completes the highlighted command in the box, without
+// running it: Enter again runs it.
+function slashFill() {
   const c = slashMatches()[slashPick];
   if (!c) return;
   el.input.value = "/" + c.name;
   slashEl.hidden = true;
-  submitText();
+  el.input.focus();
+  updateSend();
 }
 
 // slashKey handles the menu's keys; true when it used the key.
@@ -46,7 +53,10 @@ function slashKey(e) {
     slashPick = (slashPick + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
     showSlash();
   } else if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
-    slashChoose();
+    // Enter on a command already typed in full runs it, like any message.
+    const c = slashMatches()[slashPick];
+    if (e.key === "Enter" && c && el.input.value.toLowerCase() === "/" + c.name) return false;
+    slashFill();
   } else if (e.key === "Escape") {
     slashEl.hidden = true;
   } else return false;
@@ -63,6 +73,19 @@ function runSlash(text) {
   slashEl.hidden = true;
   c.run();
   return true;
+}
+
+// /help lists the commands in the log; nothing is sent.
+function slashHelp() {
+  if (projectId) pj.empty.hidden = true; else if (view !== "worker") showEmpty(false);
+  const m = addMessage("event", "");
+  m.textEl.replaceChildren(make("div", "", "Commands. Type / to pick one; Enter or Tab fills it in, Enter again runs it."));
+  for (const c of slashCommands) {
+    const row = make("div", "slash-row");
+    row.append(make("code", "", "/" + c.name), make("span", "", " " + c.help));
+    m.textEl.append(row);
+  }
+  scrollDown(true);
 }
 
 // /clear: an empty screen and a fresh context. A plain conversation

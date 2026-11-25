@@ -47,7 +47,9 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   pushes from a chat only when you ask. A worker that needs you asks
   a decision (the badge counts them); the Leader reviews finished work and
   approves it or sends it back.
-- **Slash commands.** Type `/` in the message box for the list.
+- **Slash commands.** Type `/` in the message box for the list (the top
+  match is highlighted; Enter or Tab fills it in, Enter again runs it).
+  `/help` lists them.
   `/clear` empties the screen and starts a fresh context: a new
   conversation, a new session with a project's Leader, or a worker that
   forgets its chat. The old Leader and worker sessions are kept on the
