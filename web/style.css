@@ -275,7 +275,7 @@ body.login button:hover { background: color-mix(in srgb, var(--accent) 88%, #000
 .chip.memory { cursor: pointer; }
 
 /* Projects panel (ADR 0010) */
-.sheet.wide { width: min(1100px, calc(100vw - 24px)); height: min(88dvh, 860px); max-height: none; }
+.sheet.wide { width: min(1400px, calc(100vw - 24px)); height: min(88dvh, 860px); max-height: none; }
 .sheet.wide header { gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .sheet.wide header h2 { margin-right: 4px; }
 .sheet.wide header select { flex: 1; max-width: 340px; }
@@ -305,7 +305,7 @@ body.login button:hover { background: color-mix(in srgb, var(--accent) 88%, #000
 .tabs button { display: flex; gap: 6px; align-items: center; padding: 8px 12px; border: 0; background: none; color: var(--fg-2);
   font-weight: 550; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
-.board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(200px, 1fr); gap: 10px; padding: 12px 20px 16px;
+.board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, 1fr); gap: 10px; padding: 12px 20px 16px;
   overflow: auto; flex: 1; align-items: start; }
 .board > .hint, .decisions > .hint { grid-column: 1 / -1; }
 .column { background: var(--panel); border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 6px; min-height: 80px; }
