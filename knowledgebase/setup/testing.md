@@ -14,6 +14,13 @@ take them, a worker asks a question, the user answers, the Leader resolves
 it, and both commits land in a local bare repo. It needs `git` on the
 path.
 
+`TestIdleWorkersSleep` (`projects_test.go`) counts every call that reaches
+a worker's Sprite: three dispatcher ticks over an idle worker, with a new
+worker program waiting, make none (each would wake a cold Sprite); a ready
+ticket for it makes the program update happen then. `TestWorkerPick`
+(`settings_test.go`) checks a worker's model and effort ride on its
+messages.
+
 Stop is covered on both sides. `TestStop` (`worker/worker_test.go`) runs a
 fake chat whose command is `sleep 59.71 & sleep 59.71` (the fake model
 runs it when the message says "sleep") and checks that a stop file naming

@@ -228,9 +228,17 @@ SDK models projects, tickets or decisions, so that is our own state.
   wake it. No hub-side delete is needed for that reason. Each worker run holds its Sprite
   (`worker-run`), and the hub's dispatcher holds its own (`hub-workers`)
   while any worker has a ticket or a chat, since a paused hub reads no
-  outbox and assigns nothing. The hub's own file reads of an idle
-  worker's outbox do not wake it either (three full reads of a paused
-  worker, measured 2026-11-25, left it "warm").
+  outbox and assigns nothing. The hub's file reads of a paused ("warm")
+  worker do not wake it (three full reads, measured 2026-11-25, left it
+  "warm"), but a read of a cold one does: with the page closed both went
+  cold, and opening it woke the hub and, 5 s later, the worker, which had
+  been sent nothing. So the dispatcher touches a worker's Sprite only for
+  work: it reads the outbox only while the worker has a ticket or a chat
+  (a stop always waits on one of those), and a deploy's new worker
+  program goes on only when a ticket is given to it or a message sent
+  (`refresh`), not to every idle worker on the next tick. What an idle
+  worker wrote meanwhile is read from the saved offset on its next one.
+  Checking a cold Sprite's status (`sprite info`) does not wake it.
 - **The page lets the hub sleep:** each request to the hub's URL is
   activity, and the page used to poll every 1 to 3 s on a worker page or
   board and every 10 s otherwise, so an open tab kept the hub up (and

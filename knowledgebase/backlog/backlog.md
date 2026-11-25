@@ -31,10 +31,12 @@ Each item names its first concrete step.
   worker POST its events to the hub's URL instead (a request wakes it),
   and drop the hold; measure the hub's wake time from "warm" and from
   "cold" first (`sprite info -s hackathon`, then one timed request).
-- [ ] **Skip idle workers' outboxes.** `tick` reads every ready worker on
-  a project each 2 s even when it holds nothing. The reads do not wake a
-  paused worker (measured 2026-11-25) but are wasted calls: read only
-  while it has a ticket, a chat or a stop pending.
+- [x] **Skip idle workers' outboxes.** `tick` read every ready worker on a
+  project each 2 s, and after a deploy updated each idle one's program.
+  A read does not wake a paused ("warm") worker, but it does wake a cold
+  one: opening the page woke the hub, and its read woke the worker
+  (2026-11-25). Now `tick` reads only a worker with a ticket or a chat,
+  and the program update waits until a ticket is given to it.
 - [ ] **Stream a worker's chat reply.** Today the page polls the worker
   every second and shows the answer once its lines land in the outbox
   (2 s hub poll). Read `services/worker/logs` or a streamed outbox while a

@@ -477,3 +477,62 @@ func TestStopRun(t *testing.T) {
 		t.Fatalf("after resume: ticket %s, worker %+v", tk.Status, ws[0])
 	}
 }
+
+// countingSprites counts every call that reaches a worker's Sprite.
+type countingSprites struct {
+	spritesAPI
+	calls []string
+}
+
+func (c *countingSprites) read(ctx context.Context, name, path string, off int64) ([]byte, error) {
+	c.calls = append(c.calls, "read "+name)
+	return c.spritesAPI.read(ctx, name, path, off)
+}
+
+func (c *countingSprites) upload(ctx context.Context, name, path string, b []byte, mode string) error {
+	c.calls = append(c.calls, "upload "+name)
+	return c.spritesAPI.upload(ctx, name, path, b, mode)
+}
+
+// TestIdleWorkersSleep: the dispatcher leaves an idle worker's Sprite alone,
+// even after a deploy changed the worker program (any call wakes a cold
+// Sprite, and each one awake is billed). It reads and updates it once it has
+// a ticket.
+func TestIdleWorkersSleep(t *testing.T) {
+	dir := t.TempDir()
+	projects := newProjectStore(dir)
+	d := newDrivers(config{Fake: true, DataDir: dir}, projects, nil)
+	cs := &countingSprites{spritesAPI: d.api}
+	d.api = cs
+	owner := userHash("ann")
+	p, err := projects.create(owner, "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+		return append(ws, &workerRec{Name: "w1", Slot: 1, Mode: modeSingle, Project: p.ID, State: wReady, Bin: "old"}), nil
+	})
+	bin := filepath.Join(dir, "worker-new")
+	os.WriteFile(bin, []byte("program v2"), 0o755)
+	d.cfg.BinFile = bin
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		d.tick(ctx, owner)
+	}
+	if len(cs.calls) != 0 {
+		t.Fatalf("an idle worker was touched: %v", cs.calls)
+	}
+	projects.update(owner, p.ID, func(p *project) error {
+		p.Tickets = append(p.Tickets, &ticket{ID: "T-1", Title: "Do it", Status: stReady, Assignee: "w1"})
+		return nil
+	})
+	d.tick(ctx, owner)
+	if got := strings.Join(cs.calls, ","); !strings.Contains(got, "upload w1") {
+		t.Fatalf("not updated when given a ticket: %v", cs.calls)
+	}
+	// This fake Sprite has no worker service to restart, so the update
+	// fails: the ticket must go back to ready for the next tick.
+	if q, _ := projects.get(owner, p.ID); q.ticket("T-1").Status != stReady {
+		t.Fatalf("ticket left %s after a failed update", q.ticket("T-1").Status)
+	}
+}

@@ -522,7 +522,14 @@ func (d *drivers) run(ctx context.Context) {
 
 func (d *drivers) tick(ctx context.Context, owner string) {
 	for _, w := range d.list(owner) {
-		if w.State != wReady || (w.Project == "" && w.Chat == "") {
+		// Only a worker with something in hand: reading an idle worker's
+		// outbox wakes a cold Sprite (measured 2026-11-25: opening the page
+		// woke the hub, whose read woke the worker), and with ten workers
+		// that is ten Sprites billed for nothing. Whatever an idle one wrote
+		// (a "worker started" line) is read on its next ticket or message,
+		// from the saved offset. A stop is covered: it waits on the ticket
+		// or chat it stops.
+		if w.State != wReady || (w.Ticket == "" && w.Chat == "") {
 			continue
 		}
 		if err := d.follow(ctx, owner, w); err != nil {
@@ -676,9 +683,6 @@ func (d *drivers) commitLink(c string) string {
 // assigned to it. An unassigned ticket waits: the user (on the board) or
 // the Leader (assign_ticket) chooses who does it.
 func (d *drivers) assign(ctx context.Context, owner string, w *workerRec) error {
-	if err := d.refresh(ctx, owner, w); err != nil {
-		return err
-	}
 	var msg *worker.Message
 	_, err := d.projects.update(owner, w.Project, func(p *project) error {
 		var pick *ticket
@@ -705,7 +709,13 @@ func (d *drivers) assign(ctx context.Context, owner string, w *workerRec) error 
 	if err != nil {
 		return err
 	}
-	if err := d.send(ctx, owner, w.Name, *msg); err != nil {
+	// The program update waits for a ticket to give: done before checking
+	// for one, every idle worker was woken after each deploy.
+	err = d.refresh(ctx, owner, w)
+	if err == nil {
+		err = d.send(ctx, owner, w.Name, *msg)
+	}
+	if err != nil {
 		// Not delivered: put it back for the next tick.
 		d.projects.update(owner, w.Project, func(p *project) error {
 			if t := p.ticket(msg.Ticket); t != nil {
