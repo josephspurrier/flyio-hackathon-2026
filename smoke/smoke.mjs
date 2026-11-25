@@ -242,6 +242,8 @@ replays === 0 ? pass("a redraw does not replay the lines on screen") : fail(repl
 await evaluate(`document.getElementById("worker-settings").click()`);
 await sleep(300);
 (await evaluate(`!document.getElementById("worker-menu").hidden`)) ? pass("the gear opens the worker's settings") : fail("worker gear");
+const help = await evaluate(`document.getElementById("worker-help").textContent`);
+/takes no tickets/.test(help) ? pass("the gear explains the state: " + help) : fail("worker help: " + JSON.stringify(help));
 if (process.env.SHOTS) {
   const { result } = await cdp("Page.captureScreenshot", { format: "png" });
   writeFileSync(join(process.env.SHOTS, "worker-chat-1400.png"), Buffer.from(result.data, "base64"));

@@ -21,7 +21,7 @@ const wk = {
   head: $("workers-head"), list: $("workers-list"), add: $("new-worker"),
   anchor: $("worker-menu-anchor"), gear: $("worker-settings"), menu: $("worker-menu"),
   state: $("worker-state"), project: $("worker-project"), mode: $("worker-mode"),
-  remove: $("worker-remove"), error: $("worker-error"),
+  remove: $("worker-remove"), error: $("worker-error"), help: $("worker-help"),
 };
 let workerName = "";     // the open worker; "" when none
 let wkSent = "";         // the chat id sent from this page and not yet read aloud
@@ -39,7 +39,14 @@ function wState(w) {
   if (w.state !== "ready") return w.state;
   if (w.chat) return "answering you";
   if (w.ticket) return "working on " + w.ticket;
-  return w.mode === "off" ? "chat only" : "waiting for tickets";
+  return w.mode === "off" ? "chat only" : `waiting · ${readyCount(w)} ready`;
+}
+
+// readyCount is how many of the worker's project's tickets are ready, from
+// the sidebar's project list (polled with the workers): a green dot with
+// nothing happening is explained by a 0 here.
+function readyCount(w) {
+  return projectList.find((p) => p.id === w.project)?.counts?.ready || 0;
 }
 
 // wHelp is the dot's tooltip: what the state means and what to do.
@@ -50,8 +57,10 @@ function wHelp(w) {
   if (w.chat) return "It is working on your message.";
   if (w.ticket) return "It is working on ticket " + w.ticket + ".";
   return w.mode === "off"
-    ? "It answers your messages but takes no tickets. Turn tickets on with the gear."
-    : "It takes the next ready ticket from its project as soon as there is one.";
+    ? "It answers your messages but takes no tickets. Change Tickets in its settings to give it work from the board."
+    : readyCount(w)
+      ? "It takes the next ready ticket from its project in a few seconds."
+      : `No ticket in ${projectName(w.project) || "its project"} is ready. Ask the project's Leader for one, or move one to Ready on the board.`;
 }
 
 // wClass colours the dot: purple and blinking while it works (a ticket or
@@ -203,6 +212,9 @@ function renderWorker(pg) {
   renderPlaceholder();
   wk.state.replaceChildren(make("span", "wdot " + wClass(w)), make("span", "", wState(w)));
   wk.state.title = wHelp(w);
+  // The same words in the gear menu, under Tickets, so the dot's meaning
+  // does not depend on hovering (there is no hover on a phone).
+  wk.help.replaceChildren(make("span", "wdot " + wClass(w)), make("span", "", wHelp(w)));
   if (w.error) wk.state.append(make("span", "werr", w.error));
 
   // The project choice and the mode. A worker works one project at a time.
@@ -480,7 +492,7 @@ function pollWorker() {
   if (!workerName) return;
   workerTimer = setTimeout(async () => {
     if (document.visibilityState === "visible") {
-      await loadWorkers();
+      await Promise.all([loadWorkers(), loadProjects()]);
       await refreshWorker();
     }
     pollWorker();

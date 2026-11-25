@@ -147,7 +147,11 @@ SDK models projects, tickets or decisions, so that is our own state.
   the worker being off), "waiting for tickets", "working on T-3" or
   "answering you". The dot is hollow for chat only, green while waiting,
   purple and blinking while it works on a ticket or a message, amber
-  while starting, red on an error; hovering it says what that means.
+  while starting, red on an error; hovering it says what that means,
+  and the gear menu shows the same words under Tickets (a phone has no
+  hover). Waiting shows how many of the project's tickets are ready
+  ("waiting · 0 ready"), so a green dot with nothing happening explains
+  itself; the worker page polls the project list with the workers for it.
 - **A worker page redraws without flashing.** The log is rebuilt on
   every change; the lines already on screen are marked `still` so they
   do not replay their entrance, and only new ones fade in. Sending a
