@@ -107,8 +107,18 @@ type decision struct {
 }
 
 // post is one message in a decision thread or the Leader conversation.
+// currentSession is the posts since the last /clear.
+func currentSession(posts []post) []post {
+	for i := len(posts) - 1; i >= 0; i-- {
+		if posts[i].From == "clear" {
+			return posts[i+1:]
+		}
+	}
+	return posts
+}
+
 type post struct {
-	From string `json:"from"` // user, leader, worker, event
+	From string `json:"from"` // user, leader, worker, event, clear (a /clear: a new session starts after it)
 	Text string `json:"text"`
 	// Actions are what the Leader's tools did in that reply.
 	Actions []string  `json:"actions,omitempty"`

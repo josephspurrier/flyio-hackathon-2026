@@ -251,6 +251,36 @@ if (process.env.SHOTS) {
 await evaluate(`document.body.click()`);
 pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
 
+// /clear: the command menu, then a fresh session on a worker and a Leader.
+console.log("slash commands");
+pageErrors = [];
+const TYPE = (t) => `(() => { const i = document.getElementById("input"); i.focus(); i.value = ${JSON.stringify(t)}; i.dispatchEvent(new Event("input")); })()`;
+// Enter, as typed: the send button stops the read-aloud instead while
+// the worker's reply is still being spoken.
+const SUBMIT = `document.getElementById("input").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`;
+await evaluate(TYPE("/"));
+const menu = await evaluate(`(() => { const s = document.getElementById("slash"); return s.hidden ? null : s.textContent; })()`);
+menu && menu.includes("/clear") ? pass("typing / shows the commands") : fail("slash menu: " + JSON.stringify(menu));
+await evaluate(TYPE("/clear"));
+await evaluate(SUBMIT);
+try {
+  await until("the worker cleared", async () => !(await evaluate(`document.getElementById("log").textContent.includes("what is in the repo")`)), 8000);
+  const wh = await call(`/api/workers/${wkr.name}`).then((r) => r.json());
+  wh.log.length === 0 ? pass("/clear empties the worker's page and history") : fail("worker log after clear: " + wh.log.length);
+} catch (e) { fail(e.message); }
+await evaluate(`location.hash = "#/p/${proj.id}/chat"`);
+await until("the Leader chat", async () => await evaluate(`document.querySelectorAll("#log .msg").length > 0`), 8000).catch(() => {});
+await evaluate(TYPE("/clear"));
+await evaluate(SUBMIT);
+try {
+  await until("the Leader cleared", async () => await evaluate(`document.querySelectorAll("#log .msg").length === 0 && leaderPosts().length === 0`), 8000);
+  const pr = await call(`/api/projects/${proj.id}`).then((r) => r.json());
+  pr.leader.at(-1)?.from === "clear" ? pass("/clear starts a new Leader session, old posts kept") : fail("leader after clear: " + JSON.stringify(pr.leader.at(-1)));
+} catch (e) { fail(e.message); }
+const kept = await evaluate(`document.getElementById("input").value`);
+kept === "" ? pass("the command is not sent as a message") : fail("input after /clear: " + kept);
+pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
+
 // The back button and an edited address change only the hash.
 console.log("hash changes in the same page");
 pageErrors = [];

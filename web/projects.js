@@ -181,7 +181,7 @@ function showView() {
   pj.board.hidden = view !== "board";
   pj.decisions.hidden = view !== "decisions";
   if (inProject || view === "new" || view === "worker") showEmpty(false);
-  pj.empty.hidden = !(inProject && view === "chat" && project && !project.leader?.length && !leaderBusy);
+  pj.empty.hidden = !(inProject && view === "chat" && project && !leaderPosts().length && !leaderBusy);
   for (const a of pj.nav.querySelectorAll("a")) {
     a.href = `#/p/${projectId}/${a.dataset.view}`;
     if (a.dataset.view === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
@@ -403,8 +403,16 @@ function addPost(x) {
   return m;
 }
 
+// leaderPosts is the Leader conversation since the last /clear (the
+// server keeps the older posts behind a "clear" post).
+function leaderPosts(p = project) {
+  const all = p?.leader || [];
+  const i = all.findLastIndex((x) => x.from === "clear");
+  return all.slice(i + 1);
+}
+
 function renderChat(force) {
-  const posts = project.leader || [];
+  const posts = leaderPosts();
   if (!force && posts.length === shownPosts) return;
   const stick = shownPosts < 0 || nearBottom();
   el.log.textContent = "";
@@ -544,7 +552,7 @@ async function leaderSend(text, user) {
     // read-aloud button, without redrawing the log under the voice.
     bot.textEl.replaceWith(richText(said.trim()));
     addActions(bot);
-    shownPosts = (project.leader || []).length;
+    shownPosts = leaderPosts().length;
     render();
   } else if (tid !== turnId) {
     if (!said && !acts) bot.msg.remove();

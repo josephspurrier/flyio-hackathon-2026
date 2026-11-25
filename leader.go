@@ -246,6 +246,7 @@ func (l *leaderRunner) claude(ctx context.Context, owner, projectID string, p *p
 // events speak as the user, the Leader as the assistant, with runs of one
 // side merged so the roles alternate.
 func leaderHistory(posts []post) []anthropic.MessageParam {
+	posts = currentSession(posts)
 	if len(posts) > maxLeaderPosts {
 		posts = posts[len(posts)-maxLeaderPosts:]
 	}

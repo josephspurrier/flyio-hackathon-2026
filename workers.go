@@ -608,6 +608,38 @@ func (d *drivers) answer(owner, projectID, ticketID, text string) error {
 // reply is in; a busy one answers after its ticket, since it works one
 // inbox file at a time. It returns the chat's id, which the reply's events
 // carry.
+// wChatState is the worker's saved chat (worker.chatState); emptying it
+// is how the worker forgets the conversation.
+const wChatState = wDir + "/state/chat.json"
+
+// clear is /clear: the worker forgets its chat, and its page starts empty.
+// Its log keeps the old lines behind a "clear" line (history shows only
+// what follows the last one). Refused while it answers a message, which
+// would write the old conversation back when it finished.
+func (d *drivers) clear(owner, name string) error {
+	var w *workerRec
+	for _, x := range d.list(owner) {
+		if x.Name == name {
+			w = x
+		}
+	}
+	if w == nil {
+		return errNoWorker
+	}
+	if w.Chat != "" {
+		return errors.New("it is answering a message; clear it when it is done")
+	}
+	if w.State == wReady {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := d.api.write(ctx, name, wChatState, []byte(`{"turns":[]}`), "0600"); err != nil {
+			return fmt.Errorf("clear the worker's chat: %w", err)
+		}
+	}
+	d.note(owner, name, wlogLine{Kind: "clear"})
+	return nil
+}
+
 func (d *drivers) chat(owner, name, text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {

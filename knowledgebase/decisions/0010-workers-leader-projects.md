@@ -152,6 +152,17 @@ SDK models projects, tickets or decisions, so that is our own state.
   hover). Waiting shows how many of the project's tickets are ready
   ("waiting · 0 ready"), so a green dot with nothing happening explains
   itself; the worker page polls the project list with the workers for it.
+- **`/clear` starts a new session without deleting the old one.** The
+  composer runs a message that is exactly a known command (`web/slash.js`;
+  typing `/` lists them). On a project it appends a `clear` post to the
+  Leader's conversation, and `currentSession` (the Leader's history) and
+  `leaderPosts` (the page) read only what follows the last one. On a
+  worker it empties the Sprite's `state/chat.json` (the worker's chat
+  memory) and logs a `clear` line, after which `history` starts. Kept
+  rather than deleted so a later view can list past sessions (backlog).
+  A worker is not cleared while it answers: the answer would save the old
+  conversation back over the empty one. A plain conversation's `/clear`
+  is New chat: each conversation is already its own context.
 - **A worker page redraws without flashing.** The log is rebuilt on
   every change; the lines already on screen are marked `still` so they
   do not replay their entrance, and only new ones fade in. Sending a

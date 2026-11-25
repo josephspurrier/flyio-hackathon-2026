@@ -348,6 +348,36 @@ func (a *app) getWorker(w http.ResponseWriter, r *http.Request, user string) {
 // chatWorker sends the user's message to a worker and answers at once with
 // the chat's id: the reply comes through the outbox, in seconds or after
 // the ticket the worker is on, and the page polls GET /api/workers/{name}.
+// clearLeader is /clear on a project: a new Leader session. The old posts
+// are kept (a later page may show past sessions); a "clear" post marks
+// where the new one starts, and neither the Leader nor the page reads
+// past it.
+func (a *app) clearLeader(w http.ResponseWriter, r *http.Request, user string) {
+	p, err := a.projects.update(userHash(user), r.PathValue("id"), func(p *project) error {
+		if n := len(p.Leader); n > 0 && p.Leader[n-1].From != "clear" {
+			p.Leader = append(p.Leader, post{From: "clear", At: time.Now().UTC()})
+		}
+		return nil
+	})
+	if err != nil {
+		httpErr(w, err)
+		return
+	}
+	writeJSON(w, a.view(user, p))
+}
+
+// clearWorker is /clear on a worker's page: its chat starts over.
+func (a *app) clearWorker(w http.ResponseWriter, r *http.Request, user string) {
+	if !a.needWorkers(w) {
+		return
+	}
+	if err := a.workers.clear(userHash(user), r.PathValue("name")); err != nil {
+		httpErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
 func (a *app) chatWorker(w http.ResponseWriter, r *http.Request, user string) {
 	if !a.needWorkers(w) {
 		return

@@ -59,6 +59,7 @@ func (a *app) routes() http.Handler {
 	mux.Handle("GET /projects.js", a.page(static, "projects.js"))
 	mux.Handle("GET /errors.js", a.page(static, "errors.js"))
 	mux.Handle("GET /workers.js", a.page(static, "workers.js"))
+	mux.Handle("GET /slash.js", a.page(static, "slash.js"))
 	// no-store like the scripts beside it: a browser holding an old
 	// stylesheet against new markup draws the new parts wrongly.
 	mux.Handle("GET /style.css", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -82,12 +83,14 @@ func (a *app) routes() http.Handler {
 	mux.Handle("GET /api/projects/{id}", a.api(a.getProject))
 	mux.Handle("DELETE /api/projects/{id}", a.api(a.deleteProject))
 	mux.Handle("POST /api/projects/{id}/leader", a.api(a.leaderChat))
+	mux.Handle("POST /api/projects/{id}/leader/clear", a.api(a.clearLeader))
 	mux.Handle("POST /api/projects/{id}/decisions/{did}", a.api(a.answerDecision))
 	mux.Handle("POST /api/projects/{id}/tickets/{tid}", a.api(a.moveTicket))
 	mux.Handle("GET /api/workers", a.api(a.listWorkers))
 	mux.Handle("POST /api/workers", a.api(a.addWorker))
 	mux.Handle("GET /api/workers/{name}", a.api(a.getWorker))
 	mux.Handle("POST /api/workers/{name}/chat", a.api(a.chatWorker))
+	mux.Handle("POST /api/workers/{name}/clear", a.api(a.clearWorker))
 	mux.Handle("POST /api/workers/{name}", a.api(a.setWorker))
 	mux.Handle("DELETE /api/workers/{name}", a.api(a.removeWorker))
 	return securityHeaders(mux)

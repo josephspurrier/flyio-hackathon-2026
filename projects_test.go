@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -296,5 +297,44 @@ func TestWorkerRefreshAndOrphanError(t *testing.T) {
 	d.refresh(ctx, owner, w)
 	if b, _ := os.ReadFile(ls.file("w1", wBin)); string(b) != "program v2" {
 		t.Fatalf("updated mid-ticket: %q", b)
+	}
+}
+
+// /clear: the Leader sees only the posts after the last clear, a worker's
+// page only the lines after it, and the worker's saved chat is emptied.
+func TestClear(t *testing.T) {
+	posts := []post{{From: "user", Text: "old"}, {From: "leader", Text: "old reply"}, {From: "clear"}, {From: "user", Text: "new"}}
+	msgs := leaderHistory(posts)
+	js, _ := json.Marshal(msgs)
+	if len(msgs) != 1 || !strings.Contains(string(js), "new") || strings.Contains(string(js), "old") {
+		t.Fatalf("leader history after clear: %+v", msgs)
+	}
+	if got := currentSession(posts[:2]); len(got) != 2 {
+		t.Fatalf("no clear keeps everything: %d", len(got))
+	}
+
+	dir := t.TempDir()
+	d := newDrivers(config{Fake: true, DataDir: dir}, newProjectStore(dir), nil)
+	ls := d.api.(*localSprites)
+	owner := "0123456789abcdef"
+	ctx := context.Background()
+	ls.create(ctx, "w1")
+	d.save(owner, []*workerRec{{Name: "w1", Slot: 1, Mode: modeOff, State: wReady}})
+	ls.write(ctx, "w1", wChatState, []byte(`{"turns":[[{"role":"user"}]]}`), "0600")
+	d.note(owner, "w1", wlogLine{Kind: "say", Text: "old"})
+	if err := d.clear(owner, "w1"); err != nil {
+		t.Fatal(err)
+	}
+	d.note(owner, "w1", wlogLine{Kind: "say", Text: "new"})
+	if h := d.history(owner, "w1"); len(h) != 1 || h[0].Text != "new" {
+		t.Fatalf("history after clear: %+v", h)
+	}
+	if b, _ := os.ReadFile(ls.file("w1", wChatState)); string(b) != `{"turns":[]}` {
+		t.Fatalf("chat state not emptied: %s", b)
+	}
+	// Not while it answers: the answer would write the old chat back.
+	d.save(owner, []*workerRec{{Name: "w1", Slot: 1, Mode: modeOff, State: wReady, Chat: "c-1"}})
+	if err := d.clear(owner, "w1"); err == nil {
+		t.Fatal("cleared while answering")
 	}
 }

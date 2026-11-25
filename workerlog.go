@@ -74,7 +74,8 @@ func (d *drivers) note(owner, name string, l wlogLine) {
 	}
 }
 
-// history is a worker's newest entries, oldest first.
+// history is a worker's newest entries since the last /clear, oldest
+// first. Older ones stay in the file for a later view of past sessions.
 func (d *drivers) history(owner, name string) []wlogLine {
 	d.logMu.Lock()
 	lines := readLines(d.logPath(owner, name))
@@ -83,6 +84,10 @@ func (d *drivers) history(owner, name string) []wlogLine {
 	for _, x := range lines[max(0, len(lines)-wlogShown):] {
 		var l wlogLine
 		if json.Unmarshal(x, &l) == nil {
+			if l.Kind == "clear" {
+				out = out[:0]
+				continue
+			}
 			out = append(out, l)
 		}
 	}

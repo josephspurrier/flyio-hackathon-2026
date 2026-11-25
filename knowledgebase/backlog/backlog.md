@@ -8,6 +8,18 @@ Each item names its first concrete step.
 
 ## Workers, Leader and projects ([ADR 0010](../decisions/0010-workers-leader-projects.md))
 
+- [ ] **View past sessions of a worker or a Leader.** `/clear` keeps the
+  old session behind a marker (a `clear` post in the project's `leader`,
+  a `clear` line in the worker's log) but nothing shows it. Add
+  `GET /api/projects/{id}/leader?session=N` and
+  `GET /api/workers/{name}?session=N` that split at the markers, and a
+  "Past sessions" list (date and first message) in the Leader's and the
+  worker's menus that opens one read-only. The worker log is cut back to
+  its newest 400 lines past 1 MB (`wlogMax`), so old sessions can vanish:
+  keep them in their own files, or mirror them to the bucket, first.
+  More slash commands to follow the same path: `/help`, `/model`,
+  `/compact` (summarize the session into one post instead of dropping it).
+
 - [ ] **Show the Leader's tool rounds while they run.** A Leader turn that
   plans tickets before it writes shows only "thinking" for up to 7 s
   (measured 2026-11-24), then chips as each tool finishes. Stream

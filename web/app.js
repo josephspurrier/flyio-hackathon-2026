@@ -607,6 +607,7 @@ function submitText() {
   if (!text) return;
   el.input.value = "";
   autosize();
+  if (runSlash(text)) { updateSend(); return; }
   if (projectId) { updateSend(); projectSay(text); return; }
   if (view === "worker") { updateSend(); workerSay(text); return; }
   sendTurn(text, "text/plain; charset=utf-8", text);
@@ -617,8 +618,9 @@ el.composer.addEventListener("submit", (e) => {
   if (inflight || sources.length) { stopReply(); idleStatus(); return; }
   submitText();
 });
-el.input.addEventListener("input", () => { autosize(); updateSend(); });
+el.input.addEventListener("input", () => { autosize(); updateSend(); showSlash(); });
 el.input.addEventListener("keydown", (e) => {
+  if (slashKey(e)) return;
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     submitText();

@@ -424,3 +424,13 @@ a.wdot { display: inline-block; }
   .seg a { padding: 4px 8px; font-size: 13px; }
   #project-delete, .wdots { display: none; }
 }
+
+/* The slash command menu, above the composer. */
+.composer-wrap { position: relative; }
+.slash { position: absolute; bottom: calc(100% - 4px); left: 50%; transform: translateX(-50%); width: min(760px, calc(100% - 40px));
+  background: var(--raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 4px; z-index: 5; }
+.slash-item { display: flex; gap: 12px; align-items: baseline; width: 100%; text-align: left; padding: 8px 10px;
+  border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.slash-item.on, .slash-item:hover { background: var(--panel); }
+.slash-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.slash-help { color: var(--muted); font-size: 13px; }
