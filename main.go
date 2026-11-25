@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -47,9 +48,28 @@ func main() {
 		app.workers.mirror, ld.workers = mirror, app.workers
 	}
 
+	// Two switches for finding what keeps the hub's Sprite awake, read at
+	// start from files in DATA_DIR/debug (no service change needed: touch
+	// the file and restart): access-log logs each request's method, path
+	// and user agent (no address, no query string, which can carry a
+	// token); no-dispatch leaves the worker dispatcher off, to see whether
+	// its calls out to the Sprites API every 2 s count as activity.
+	debug := func(name string) bool {
+		_, err := os.Stat(filepath.Join(cfg.DataDir, "debug", name))
+		return err == nil
+	}
+	handler := app.routes()
+	if debug("access-log") {
+		log.Printf("debug: logging requests")
+		next := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			log.Printf("req %s %s ua=%q", r.Method, r.URL.Path, r.UserAgent())
+			next.ServeHTTP(w, r)
+		})
+	}
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           app.routes(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -59,7 +79,9 @@ func main() {
 		go mirror.run(ctx)
 		defer mirror.wait()
 	}
-	if app.workers != nil {
+	if app.workers != nil && debug("no-dispatch") {
+		log.Printf("debug: worker dispatcher off")
+	} else if app.workers != nil {
 		go app.workers.run(ctx)
 	}
 	go func() {

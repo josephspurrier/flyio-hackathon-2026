@@ -231,6 +231,21 @@ SDK models projects, tickets or decisions, so that is our own state.
   them again. The trade: a change made from elsewhere (another device, a
   worker added by the Leader on another tab) shows only when the tab is
   shown again or something is done here.
+- **An orphaned exec session keeps a Sprite up for good.** With every
+  tab closed the hub still never paused: it logged no request in 6
+  minutes, and with the dispatcher off it still ran. The cause was a
+  `zsh --login` exec session opened 2026-11-24 19:52 UTC that no client
+  was attached to; the API still listed it `is_active` (9 hours later).
+  Ending it (and a stray FAKE test server on 127.0.0.1:8092, which got no
+  traffic and so was not the cause) let the hub pause 46 s after its last
+  activity (measured 2026-11-25). Check first when a Sprite will not
+  sleep: `sprite api /v1/sprites/<name>/exec` (the sessions; `"count":0`
+  is what you want) and `ps` on the Sprite. Single status readings are
+  not to be trusted: "cold" shows for one sample in the middle of a run
+  of "running" or "warm". Two switches help, read at start from files in
+  `DATA_DIR/debug` (touch one and restart `web`): `access-log` logs each
+  request's method, path and user agent, `no-dispatch` leaves the
+  dispatcher off.
 - **Priority:** the order of a project's `tickets` is the priority. A
   worker takes its ready tickets top first and the board shows each
   column in that order. The board reorders by drag and drop (pointer
