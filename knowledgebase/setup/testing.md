@@ -29,7 +29,8 @@ the half-done file and the finished work, the stash is gone, and the
 chat's memory holds a note per run. `TestStopRun` (`projects_test.go`)
 checks the hub refuses an idle worker, writes the stop file with the
 ticket's id, on `stopped` blocks the ticket, turns the worker off and logs
-the run's tokens, and then that a chat message becomes a `resume` of that
+the run's tokens, that the log alone finds the stopped ticket when the
+record has lost it, and then that a chat message becomes a `resume` of that
 ticket. `TestTicketOrder`
 covers `place` and `prioritize`. `TestWorking` checks the hold's progress
 test: a quiet run is not working, a command in flight or an event is.
@@ -57,7 +58,8 @@ hash in place, drags a card within a column and to another and checks a
 held one cannot leave its column, renames the project through its sheet,
 checks the first project tab says Leader, that Back and Forward move
 between a project's views, and that worker steps name their tool (and
-the ticket shows as an Assigned card), checks an idle page (grace ended, no worker busy) sends no request for
+the ticket shows as an Assigned card), checks a reply's read-aloud button clears the composer in a 330 px tall
+window, checks an idle page (grace ended, no worker busy) sends no request for
 11 s and that showing the tab again refreshes it, and fails on any script error or a part that did not load. It
 also throws an error in the page on purpose and expects the server to log
 it (see Page errors). It exists because a start-up error (127d1c3) left

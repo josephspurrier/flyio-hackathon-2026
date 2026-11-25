@@ -181,7 +181,10 @@ SDK models projects, tickets or decisions, so that is our own state.
     of the last turn (the cut command's output marked as stopped, calls
     not run saying so), since the API refuses a call without a result.
   - The hub routes the next message to it. `apply` records the ticket on
-    the worker (`Stopped`); `chat` sends what the user says as a `resume`
+    the worker (`Stopped`; a record without it, from a stop before the
+    field existed, falls back to the worker's log when its last ticket
+    line is a stop: T-9 on 2026-11-25 turned "Continue" into two plain
+    chats that saw nothing); `chat` sends what the user says as a `resume`
     while that ticket is still blocked on the worker, and the run carries
     on with "The user stopped you here, then said: ...". A ticket set
     ready again on the board resumes the same way. Taking another ticket

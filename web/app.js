@@ -185,7 +185,12 @@ function addActions(m) {
     readAloud(text, b);
   });
   row.appendChild(b);
+  // The row lands after the reply was scrolled into view, so follow it
+  // down, or it sits half under the composer (only when the reader was at
+  // the bottom: one scrolled up to read stays where they are).
+  const follow = nearBottom();
   m.body.appendChild(row);
+  if (follow) scrollDown(true);
 }
 
 // ---- read aloud ----

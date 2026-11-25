@@ -718,12 +718,32 @@ func (d *drivers) answer(owner, projectID, ticketID, text string) error {
 // worker, when there is one and it is still blocked on this worker: the
 // worker carries on that ticket's own conversation with it, so "continue"
 // means what it says. It reports false when there is none, for a chat.
+// lastStopped is the ticket the worker's log says it was last stopped on,
+// when the record does not (a stop from before Stopped was kept, or a
+// record written by an older hub): the last ticket line is a stop. The
+// board check in resume still decides whether it can be carried on.
+func (d *drivers) lastStopped(owner, name string) string {
+	l := d.history(owner, name)
+	for i := len(l) - 1; i >= 0; i-- {
+		if l[i].Ticket != "" {
+			if l[i].Kind == "stopped" {
+				return l[i].Ticket
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
 func (d *drivers) resume(owner, name, text string) (bool, error) {
 	var w workerRec
 	for _, x := range d.list(owner) {
 		if x.Name == name {
 			w = *x
 		}
+	}
+	if w.Stopped == "" {
+		w.Stopped = d.lastStopped(owner, name)
 	}
 	if w.Stopped == "" || w.Ticket != "" || w.Chat != "" || w.State != wReady {
 		return false, nil

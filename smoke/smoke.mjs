@@ -185,6 +185,9 @@ console.log("a conversation streams");
 pageErrors = [];
 await evaluate(`location.hash = ""`);
 await sleep(1000);
+// A short window, so the reply runs to the composer: its read-aloud row
+// lands after the reply scrolled into view and must still clear it.
+await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 330, deviceScaleFactor: 1, mobile: false });
 await evaluate(`(() => {
   window.__cfade = false;
   new MutationObserver(() => { window.__cfade ||= !!document.querySelector("#log .msg.bot .text .fade-in"); })
@@ -194,7 +197,11 @@ await evaluate(`(() => {
 try {
   await until("the conversation's reply", async () => await evaluate(`!inflight && !!document.querySelector("#log .msg.bot .actions button")`), 15000);
   (await evaluate(`window.__cfade`)) ? pass("the reply's text fades in") : fail("conversation reply did not fade in");
+  await sleep(300);
+  const clear = await evaluate(`(() => { const b = [...document.querySelectorAll("#log .msg.bot .actions button")].pop().getBoundingClientRect(); const c = document.getElementById("composer").getBoundingClientRect(); return { b: Math.round(b.bottom), c: Math.round(c.top) }; })()`);
+  clear.b <= clear.c ? pass("the read-aloud button clears the composer") : fail("read-aloud button under the composer: " + JSON.stringify(clear));
 } catch (e) { fail(e.message); }
+await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 860, deviceScaleFactor: 1, mobile: false });
 pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
 
 console.log("the Leader streams");

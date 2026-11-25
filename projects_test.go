@@ -442,7 +442,13 @@ func TestStopRun(t *testing.T) {
 	if w.Stopped != "T-1" {
 		t.Fatalf("Stopped %q", w.Stopped)
 	}
+	// Saved without it, as an older hub left a record: the log's last
+	// ticket line (the stop) finds the ticket instead.
+	w.Stopped = ""
 	d.save(owner, []*workerRec{w})
+	if got := d.lastStopped(owner, "w1"); got != "T-1" {
+		t.Fatalf("lastStopped %q", got)
+	}
 	// Its service counts as running, so the inbox stays for the test to read.
 	done := make(chan struct{})
 	close(done)
