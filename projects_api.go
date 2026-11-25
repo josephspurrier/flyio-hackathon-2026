@@ -165,14 +165,60 @@ func (a *app) leaderChat(w http.ResponseWriter, r *http.Request, user string) {
 		http.Error(w, "daily limit reached", http.StatusTooManyRequests)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
-	defer cancel()
-	id := r.PathValue("id")
-	if err := a.leader.chat(ctx, userHash(user), id, in.Text); err != nil {
+	owner, id := userHash(user), r.PathValue("id")
+	if _, err := a.projects.get(owner, id); err != nil {
 		httpErr(w, err)
 		return
 	}
-	a.getProject(w, r, user)
+	// The turn runs to the end even when the page stops listening (the
+	// user pressed stop, or left): its tools change the board, and a turn
+	// cut between them would leave half a plan and no reply saved.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Minute)
+	defer cancel()
+	stream := r.URL.Query().Get("stream") == "1"
+	if !stream {
+		if err := a.leader.chat(ctx, owner, id, in.Text, nil); err != nil {
+			httpErr(w, err)
+			return
+		}
+		a.getProject(w, r, user)
+		return
+	}
+
+	// ?stream=1: the reply as NDJSON, the same events as a conversation's
+	// turn (delta, audio unless ?speak=0, error) plus action {text} for
+	// each tool the Leader ran, then project {project} with the board as
+	// saved and done {timings}.
+	start := time.Now()
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	flusher, _ := w.(http.Flusher)
+	enc := json.NewEncoder(w)
+	send := func(e event) {
+		enc.Encode(e)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	timings := map[string]int{}
+	mark := func(k string) { timings[k] = int(time.Since(start).Milliseconds()) }
+	deltas := make(chan piece)
+	done := make(chan error, 1)
+	go func() {
+		done <- a.leader.chat(ctx, owner, id, in.Text, deltas)
+		close(deltas)
+	}()
+	a.pump(r.Context(), user, choice(r), r.URL.Query().Get("speak") != "0", deltas, send, mark)
+	if err := <-done; err != nil {
+		send(event{Type: "error", Text: "The Leader couldn't answer: " + err.Error()})
+	}
+	if p, err := a.projects.get(owner, id); err == nil {
+		v := a.view(user, p)
+		send(event{Type: "project", Project: &v})
+	}
+	timings["total"] = int(time.Since(start).Milliseconds())
+	send(event{Type: "done", Timings: timings})
 }
 
 // answerDecision posts the user's reply in a decision's thread and hands

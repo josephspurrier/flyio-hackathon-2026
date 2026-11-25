@@ -24,8 +24,9 @@ import (
 
 type leader interface {
 	// chat is a message from the user; it returns when the Leader has
-	// answered and the project is saved.
-	chat(ctx context.Context, owner, projectID, text string) error
+	// answered and the project is saved. The reply's text and each action
+	// go on out as they happen (nil for none); out is not closed.
+	chat(ctx context.Context, owner, projectID, text string, out chan<- piece) error
 	// event tells the Leader something happened (a ticket finished, a
 	// decision was answered). It runs in the background.
 	event(owner, projectID, text string)
@@ -73,7 +74,9 @@ func lstr(d string) map[string]any {
 }
 
 type leaderModel interface {
-	next(ctx context.Context, system string, msgs []anthropic.MessageParam) (*anthropic.Message, error)
+	// next is one model round. text gets the reply's text as it streams,
+	// with start set on the first piece of each text block.
+	next(ctx context.Context, system string, msgs []anthropic.MessageParam, text func(t string, start bool)) (*anthropic.Message, error)
 }
 
 type leaderRunner struct {
@@ -110,14 +113,14 @@ func (l *leaderRunner) lock(projectID string) func() {
 	return m.Unlock
 }
 
-func (l *leaderRunner) chat(ctx context.Context, owner, projectID, text string) error {
-	return l.turn(ctx, owner, projectID, post{From: "user", Text: clip(text, 4000), At: time.Now().UTC()})
+func (l *leaderRunner) chat(ctx context.Context, owner, projectID, text string, out chan<- piece) error {
+	return l.turn(ctx, owner, projectID, post{From: "user", Text: clip(text, 4000), At: time.Now().UTC()}, out)
 }
 
 func (l *leaderRunner) event(owner, projectID, text string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	if err := l.turn(ctx, owner, projectID, post{From: "event", Text: clip(text, 4000), At: time.Now().UTC()}); err != nil {
+	if err := l.turn(ctx, owner, projectID, post{From: "event", Text: clip(text, 4000), At: time.Now().UTC()}, nil); err != nil {
 		log.Printf("leader: %v", err)
 	}
 }
@@ -126,8 +129,18 @@ func (l *leaderRunner) event(owner, projectID, text string) {
 // board in its instructions carries the state, so old talk can go.
 const maxLeaderPosts = 60
 
-func (l *leaderRunner) turn(ctx context.Context, owner, projectID string, in post) error {
+func (l *leaderRunner) turn(ctx context.Context, owner, projectID string, in post, out chan<- piece) error {
 	defer l.lock(projectID)()
+	// put hands a piece to the page as it happens.
+	put := func(x piece) {
+		if out == nil {
+			return
+		}
+		select {
+		case out <- x:
+		case <-ctx.Done():
+		}
+	}
 	p, err := l.projects.update(owner, projectID, func(p *project) error {
 		p.Leader = append(p.Leader, in)
 		return nil
@@ -138,11 +151,12 @@ func (l *leaderRunner) turn(ctx context.Context, owner, projectID string, in pos
 	var reply string
 	var actions []string
 	if l.model == nil {
-		reply, actions = l.fake(owner, p, in)
+		reply, actions = l.fake(owner, p, in, put)
 	} else {
-		reply, actions, err = l.claude(ctx, owner, projectID, p)
+		reply, actions, err = l.claude(ctx, owner, projectID, p, put)
 		if err != nil {
 			reply = "I hit an error and could not finish that: " + err.Error()
+			put(piece{Text: "\n\n" + reply})
 		}
 	}
 	_, uerr := l.projects.update(owner, projectID, func(p *project) error {
@@ -158,17 +172,37 @@ func (l *leaderRunner) turn(ctx context.Context, owner, projectID string, in pos
 	return uerr
 }
 
-func (l *leaderRunner) claude(ctx context.Context, owner, projectID string, p *project) (string, []string, error) {
+func (l *leaderRunner) claude(ctx context.Context, owner, projectID string, p *project, put func(piece)) (string, []string, error) {
 	msgs := leaderHistory(p.Leader)
 	var actions []string
 	var text strings.Builder
+	// Text blocks are joined by a blank line, as in the saved reply. A
+	// block's leading spaces are dropped so the gap is not doubled.
+	streamed, fresh := false, false
+	stream := func(t string, start bool) {
+		if start {
+			fresh = true
+		}
+		if fresh {
+			t = strings.TrimLeft(t, " \n")
+			if t == "" {
+				return
+			}
+			if streamed {
+				t = "\n\n" + t
+			}
+			fresh = false
+		}
+		streamed = true
+		put(piece{Text: t})
+	}
 	for round := 0; round < 8; round++ {
 		// The board is rebuilt every round, so it shows the last tool's change.
 		p, err := l.projects.get(owner, projectID)
 		if err != nil {
 			return "", actions, err
 		}
-		msg, err := l.model.next(ctx, l.board(owner, p), msgs)
+		msg, err := l.model.next(ctx, l.board(owner, p), msgs, stream)
 		if err != nil {
 			return text.String(), actions, err
 		}
@@ -191,6 +225,7 @@ func (l *leaderRunner) claude(ctx context.Context, owner, projectID string, p *p
 					out = "Error: " + err.Error()
 				} else {
 					actions = append(actions, out)
+					put(piece{Action: out})
 				}
 				results = append(results, anthropic.NewToolResultBlock(b.ID, out, err != nil))
 			}
@@ -202,6 +237,7 @@ func (l *leaderRunner) claude(ctx context.Context, owner, projectID string, p *p
 	}
 	if text.Len() == 0 {
 		text.WriteString("Done.")
+		put(piece{Text: "Done."})
 	}
 	return text.String(), actions, nil
 }
@@ -448,11 +484,24 @@ func (l *leaderRunner) do(owner, projectID, name string, in map[string]any) (str
 // fake is the Leader with FAKE=1: a message from the user becomes a ready
 // ticket ("ask" opens a decision instead), finished work is approved, and
 // an answered decision is resolved with the user's last words.
-func (l *leaderRunner) fake(owner string, p *project, in post) (string, []string) {
+func (l *leaderRunner) fake(owner string, p *project, in post, put func(piece)) (string, []string) {
+	reply, acts := l.fakeTurn(owner, p, in, put)
+	// Streamed a word at a time, as the model's text would be.
+	for i, w := range strings.SplitAfter(reply, " ") {
+		if i > 0 {
+			time.Sleep(15 * time.Millisecond)
+		}
+		put(piece{Text: w})
+	}
+	return reply, acts
+}
+
+func (l *leaderRunner) fakeTurn(owner string, p *project, in post, put func(piece)) (string, []string) {
 	var acts []string
 	run := func(name string, args map[string]any) {
 		if out, err := l.do(owner, p.ID, name, args); err == nil {
 			acts = append(acts, out)
+			put(piece{Action: out})
 		}
 	}
 	switch {
@@ -480,8 +529,10 @@ type leaderClaude struct {
 	client anthropic.Client
 }
 
-func (c *leaderClaude) next(ctx context.Context, board string, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
-	return c.client.Messages.New(ctx, anthropic.MessageNewParams{
+func (c *leaderClaude) next(ctx context.Context, board string, msgs []anthropic.MessageParam, text func(string, bool)) (*anthropic.Message, error) {
+	// Streamed, so the reply shows (and is spoken) as it is written, the
+	// same as a conversation's.
+	stream := c.client.Messages.NewStreaming(ctx, anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.cfg.Model),
 		MaxTokens: 4000,
 		System: []anthropic.TextBlockParam{
@@ -494,4 +545,26 @@ func (c *leaderClaude) next(ctx context.Context, board string, msgs []anthropic.
 		Tools:        leaderTools,
 		Messages:     msgs,
 	})
+	defer stream.Close()
+	var msg anthropic.Message
+	start := false
+	for stream.Next() {
+		ev := stream.Current()
+		if err := msg.Accumulate(ev); err != nil {
+			return nil, err
+		}
+		switch ev := ev.AsAny().(type) {
+		case anthropic.ContentBlockStartEvent:
+			start = ev.ContentBlock.Type == "text"
+		case anthropic.ContentBlockDeltaEvent:
+			if d, ok := ev.Delta.AsAny().(anthropic.TextDelta); ok {
+				text(d.Text, start)
+				start = false
+			}
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return nil, err
+	}
+	return &msg, nil
 }

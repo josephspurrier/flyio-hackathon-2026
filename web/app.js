@@ -293,6 +293,26 @@ function renderConversation(c) {
 
 // ---- conversations ----
 
+// readEvents reads an NDJSON stream (a turn, the Leader's reply), calling
+// fn with each event as it arrives. fn returns false to stop reading.
+async function readEvents(res, fn) {
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buf += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      if (!line.trim()) continue;
+      if (fn(JSON.parse(line)) === false) { reader.cancel(); return; }
+    }
+  }
+}
+
 async function api(path, opts) {
   const res = await fetch(path, opts);
   if (res.status === 401) { location.href = "/login"; throw new Error("signed out"); }
@@ -463,20 +483,8 @@ async function sendTurn(body, contentType, typed) {
       addError(res.status === 429 ? "Daily limit reached. Come back tomorrow." : "Server error " + res.status + ".");
       return;
     }
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let nl;
-      while ((nl = buf.indexOf("\n")) >= 0) {
-        const line = buf.slice(0, nl);
-        buf = buf.slice(nl + 1);
-        if (!line.trim()) continue;
-        const ev = JSON.parse(line);
-        if (id !== turnId) return;
+    await readEvents(res, (ev) => {
+        if (id !== turnId) return false;
         switch (ev.type) {
           case "conversation":
             convId = ev.id;
@@ -491,7 +499,7 @@ async function sendTurn(body, contentType, typed) {
           case "empty":
             user.msg.remove(); bot.msg.remove();
             if (!el.log.childElementCount) showEmpty(true);
-            return;
+            return false;
           case "searching":
             thinking.remove();
             textEl.textContent = textEl.textContent.trimEnd();
@@ -537,8 +545,7 @@ async function sendTurn(body, contentType, typed) {
             break;
           }
         }
-      }
-    }
+    });
   } catch (e) {
     if (e.name !== "AbortError") addError("Connection lost: " + e.message);
   } finally {
@@ -693,8 +700,9 @@ function toggleAgentMute() {
 
 function renderVoice() {
   el.voice.setAttribute("aria-pressed", String(voiceOn));
-  el.voice.querySelector("span").textContent = voiceOn ? "Voice on" : "Voice";
+  // Icon only: filled (accent) while the microphone is on.
   el.voice.title = voiceOn ? "Turn off the microphone" : "Talk instead of typing";
+  el.voice.setAttribute("aria-label", el.voice.title);
   el.muteMic.hidden = !voiceOn;
   el.muteMic.setAttribute("aria-pressed", String(micMuted));
   setIcon(el.muteMic, micMuted ? "mic-off" : "mic");

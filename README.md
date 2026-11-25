@@ -16,7 +16,7 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
 
 ## Features
 
-- **Voice or text.** Tap Voice and talk; a pause ends your turn. The reply
+- **Voice or text.** Tap the microphone and talk; a pause ends your turn. The reply
   streams in as text and is spoken sentence by sentence, starting about 2 to
   4 seconds after you stop.
 - **Web search.** Current questions ("what's the weather in Denver?") are

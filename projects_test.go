@@ -96,8 +96,36 @@ func TestWorkersEndToEnd(t *testing.T) {
 	for end := time.Now().Add(10 * time.Second); d.list(owner)[0].State != wReady && time.Now().Before(end); {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if err := ld.chat(ctx, owner, p.ID, "Write a note"); err != nil {
+	// The Leader's reply streams: its actions and its text in pieces, the
+	// text adding up to the reply as saved.
+	pieces := make(chan piece)
+	got := make(chan []piece)
+	go func() {
+		var ps []piece
+		for x := range pieces {
+			ps = append(ps, x)
+		}
+		got <- ps
+	}()
+	if err := ld.chat(ctx, owner, p.ID, "Write a note", pieces); err != nil {
 		t.Fatal(err)
+	}
+	close(pieces)
+	var streamed strings.Builder
+	texts, acts := 0, 0
+	for _, x := range <-got {
+		if x.Action != "" {
+			acts++
+		}
+		if x.Text != "" {
+			texts++
+			streamed.WriteString(x.Text)
+		}
+	}
+	saved, _ := projects.get(owner, p.ID)
+	last := saved.Leader[len(saved.Leader)-1]
+	if acts != len(last.Actions) || acts == 0 || texts < 2 || streamed.String() != last.Text {
+		t.Fatalf("streamed %d actions, %d text pieces %q; saved %d actions %q", acts, texts, streamed.String(), len(last.Actions), last.Text)
 	}
 	if _, err := d.setMode(owner, w.Name, modeSingle, p.ID); err != nil {
 		t.Fatal(err)
@@ -169,7 +197,7 @@ func TestWorkersEndToEnd(t *testing.T) {
 	}
 
 	// The question path, on the second worker in continuous mode.
-	ld.chat(ctx, owner, p.ID, "Please ask first")
+	ld.chat(ctx, owner, p.ID, "Please ask first", nil)
 	w2 := d.list(owner)[1]
 	for end := time.Now().Add(10 * time.Second); w2.State != wReady && time.Now().Before(end); w2 = d.list(owner)[1] {
 		time.Sleep(20 * time.Millisecond)

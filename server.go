@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -318,6 +319,7 @@ type event struct {
 	Audio   string         `json:"audio,omitempty"`
 	Mime    string         `json:"mime,omitempty"`
 	Timings map[string]int `json:"timings,omitempty"`
+	Project *projectView   `json:"project,omitempty"` // the Leader's turn ends with the project as saved
 }
 
 // maxTyped caps a typed message; a spoken turn is capped by maxClip.
@@ -414,18 +416,53 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 
 	history := append(conv.history(), anthropicUser(said))
 	deltas := make(chan piece)
+	type replyResult struct {
+		text string
+		err  error
+	}
+	replied := make(chan replyResult, 1)
+	go func() {
+		text, err := a.brain.Reply(ctx, history, r.Header.Get("X-Timezone"), memoryTools{user, a.mem}, deltas)
+		replied <- replyResult{text, err}
+	}()
+	notes := a.pump(ctx, user, vc, speak, deltas, send, func(k string) { timings[k] = ms(time.Now()) })
+	rr := <-replied
+	reply, replyErr := rr.text, rr.err
+	if replyErr != nil && ctx.Err() == nil {
+		log.Printf("%s: reply: %v", user, replyErr)
+		send(event{Type: "error", Text: "Something went wrong writing the reply."})
+	}
+	if ctx.Err() != nil {
+		log.Printf("%s: turn interrupted after %d ms", user, ms(time.Now()))
+		return
+	}
+	if reply != "" {
+		if _, err := a.store.add(user, conv.ID, said, reply, notes); err != nil {
+			log.Printf("%s: save conversation: %v", user, err)
+		}
+	}
+	timings["total"] = ms(time.Now())
+	send(event{Type: "done", Timings: timings})
+	log.Printf("%s: %q -> %q %v", user, said, reply, timings)
+}
+
+// pump streams a reply as it is written, for a conversation's turn and
+// the Leader alike: each piece of text goes out at once as a delta event,
+// and, when speak is set, each sentence is synthesized in parallel as it
+// completes and its audio sent in order, so the first sentence is heard
+// while later ones are still being written. A web search starting, a
+// memory saved and a Leader's tool action go out as their own events.
+// send is the only writer of the response. mark records the time of
+// llm_first_text and first_audio. It returns when deltas is closed and
+// every sentence's audio has been sent (or ctx ends), with the memory
+// notes seen.
+func (a *app) pump(ctx context.Context, user string, vc voiceChoice, speak bool, deltas <-chan piece, send func(event), mark func(string)) []string {
 	shown := make(chan event, 64)
 	type queued struct {
 		text  string
 		audio chan synthResult
 	}
 	queue := make(chan queued, 16)
-
-	type replyResult struct {
-		text string
-		err  error
-	}
-	replied := make(chan replyResult, 1)
 	// notes is written by the goroutine below and read only after it has
 	// closed shown, which the send loop waits for.
 	var notes []string
@@ -452,8 +489,12 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 				shown <- event{Type: "memory", Text: d.Memory}
 				continue
 			}
+			if d.Action != "" {
+				shown <- event{Type: "action", Text: d.Action}
+				continue
+			}
 			if first {
-				timings["llm_first_text"] = ms(time.Now())
+				mark("llm_first_text")
 				first = false
 			}
 			shown <- event{Type: "delta", Text: d.Text}
@@ -467,10 +508,6 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 		if s := cut.flush(); s != "" && speak {
 			say(s)
 		}
-	}()
-	go func() {
-		text, err := a.brain.Reply(ctx, history, r.Header.Get("X-Timezone"), memoryTools{user, a.mem}, deltas)
-		replied <- replyResult{text, err}
 	}()
 
 	// Text goes out as soon as it is written; each sentence's audio goes out
@@ -505,30 +542,13 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, user string) {
 				continue
 			}
 			if firstAudio {
-				timings["first_audio"] = ms(time.Now())
+				mark("first_audio")
 				firstAudio = false
 			}
 			send(event{Type: "audio", Audio: base64.StdEncoding.EncodeToString(res.audio), Mime: res.mime})
 		}
 	}
-	rr := <-replied
-	reply, replyErr := rr.text, rr.err
-	if replyErr != nil && ctx.Err() == nil {
-		log.Printf("%s: reply: %v", user, replyErr)
-		send(event{Type: "error", Text: "Something went wrong writing the reply."})
-	}
-	if ctx.Err() != nil {
-		log.Printf("%s: turn interrupted after %d ms", user, ms(time.Now()))
-		return
-	}
-	if reply != "" {
-		if _, err := a.store.add(user, conv.ID, said, reply, notes); err != nil {
-			log.Printf("%s: save conversation: %v", user, err)
-		}
-	}
-	timings["total"] = ms(time.Now())
-	send(event{Type: "done", Timings: timings})
-	log.Printf("%s: %q -> %q %v", user, said, reply, timings)
+	return notes
 }
 
 // transcribeOnly is a turn with ?transcribe=1: it answers {"text": ...}

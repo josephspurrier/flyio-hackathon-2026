@@ -8,6 +8,12 @@ Each item names its first concrete step.
 
 ## Workers, Leader and projects ([ADR 0010](../decisions/0010-workers-leader-projects.md))
 
+- [ ] **Show the Leader's tool rounds while they run.** A Leader turn that
+  plans tickets before it writes shows only "thinking" for up to 7 s
+  (measured 2026-11-24), then chips as each tool finishes. Stream
+  `tool_use` block starts as an `action` with "Creating a ticket..." and
+  replace it when the tool returns; measure with `leader_bench.py` (first
+  text and first chip) on a planning message.
 - [ ] **Stream a worker's chat reply.** Today the page polls the worker
   every second and shows the answer once its lines land in the outbox
   (2 s hub poll). Read `services/worker/logs` or a streamed outbox while a

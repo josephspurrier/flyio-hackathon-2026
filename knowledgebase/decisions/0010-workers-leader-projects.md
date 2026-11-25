@@ -127,9 +127,27 @@ SDK models projects, tickets or decisions, so that is our own state.
   here from a strip of pills on the Board, which mixed one worker's
   settings into every project's page.
   Speech goes to `/api/turn?transcribe=1` for the text alone, then to the
-  Leader, and the reply is read aloud unless the agent is muted. This
-  replaced a dialog with tabs, which was too cramped for a board of six
-  columns.
+  Leader. This replaced a dialog with tabs, which was too cramped for a
+  board of six columns.
+- **The Leader streams like a conversation.** `POST
+  /api/projects/{id}/leader?stream=1` answers NDJSON through the same
+  pump as `/api/turn` (`app.pump` in `server.go`): text deltas as the
+  model writes them (`Messages.NewStreaming`), an `action` event as each
+  tool runs (shown as a chip at once), each sentence's speech in order
+  unless the agent is muted, then the saved project and `done`. It used to
+  answer with the project once the whole turn was over, and the page then
+  asked for the speech separately, so nothing showed until every tool
+  round had finished. Measured 2026-11-24 on the Sprite (Sonnet 5.5, 6
+  messages a side, a fresh throwaway project each): first text p50 2.8 s
+  before (the whole turn) and 1.2 s streamed; the streamed first audio
+  p50 was 3.5 s, where before it came only after the turn plus a separate
+  speech request. A turn that runs tools first still shows nothing until
+  its first text (7.4 s for the first message, which planned tickets),
+  but its chips appear as the tools run. The turn runs to the end even if
+  the page stops listening (`context.WithoutCancel`): its tools change the
+  board, and a turn cut between them would leave half a plan and no reply
+  saved; the poll shows the reply when it lands. Without `stream=1` the
+  route still answers JSON once done, for scripts.
 - `FAKE=1` runs all of it locally: workers are goroutines over folders
   (`localSprites`), the repository is a local bare one, and a scripted
   Leader and worker model stand in for Claude.

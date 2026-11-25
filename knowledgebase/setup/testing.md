@@ -26,7 +26,9 @@ link, and a project's Chat, Board, Decisions and New project at desktop
 and phone widths, adds a worker that finishes a ticket and opens its
 page (nested under its project in the sidebar, the composer addressed to
 it), sends it a message and waits for its answer and the read-aloud
-button, opens its gear, leaves a project and a worker page from the sidebar, changes the
+button, opens its gear, types to a project's Leader and checks the reply
+arrives in pieces with its chips (and that the Voice button is an icon
+only), leaves a project and a worker page from the sidebar, changes the
 hash in place, and fails on any script error or a part that did not load. It
 also throws an error in the page on purpose and expects the server to log
 it (see Page errors). It exists because a start-up error (127d1c3) left
@@ -74,6 +76,7 @@ Deepgram and Anthropic credit. Copy them over first
 | `memcheck.sh` | Whether Claude saves a memory when it should: 8 cases that should, 12 that should not. Cleans up after itself. |
 | `stt_ab.py`, `tts_ab.py` | Deepgram settings, interleaved A/B. |
 | `effort_ab.py`, `search_ab.py` | Claude effort level and web search version, A/B. |
+| `leader_bench.py` | `python3 leader_bench.py <label> <stream 0\|1>` on the Sprite: 6 messages to the Leader of a new throwaway project, ms to first text and first audio. Reads the judge password from `~/voice/users.txt` itself. Delete the project after. |
 
 Pass the password as an argument rather than echoing it:
 

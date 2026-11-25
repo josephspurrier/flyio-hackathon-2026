@@ -447,36 +447,109 @@ function leaderError(text) {
   if (view === "chat") addError(text); else pjError(text);
 }
 
-// leaderSend posts a message to the Leader and waits for its answer (5 to
-// 15 s when it uses tools), then shows the saved conversation and reads
-// the reply aloud unless the agent is muted.
+// leaderSend streams the Leader's answer the way a conversation's turn
+// streams: text as it is written, a chip as each tool runs, and each
+// sentence's speech as soon as it is made (unless the agent is muted). The
+// board is redrawn from the project that ends the stream. Stop cuts off the
+// stream and the voice; the Leader still finishes and saves, and the poll
+// picks the reply up.
 async function leaderSend(text, user) {
   if (leaderBusy || !projectId) return;
-  const id = projectId;
+  ensureAudio();
+  stopReply();
+  const id = projectId, tid = turnId, gen = turnAudio;
+  const ctl = new AbortController();
+  inflight = ctl;
   leaderBusy = true;
+  updateSend();
   pj.empty.hidden = true;
   const bot = addMessage("bot", "");
-  bot.body.insertBefore($("tpl-thinking").content.firstElementChild.cloneNode(true), bot.textEl);
+  const thinking = $("tpl-thinking").content.firstElementChild.cloneNode(true);
+  bot.body.insertBefore(thinking, bot.textEl);
   scrollDown(true);
   setStatus("thinking", "Leader is working");
-  let reply = null;
+  let acts = null, said = "", saved = null;
+  const sentAt = performance.now();
+  let firstAudioAt = 0;
+  const q = voiceQuery();
+  q.set("stream", "1");
+  q.set("speak", agentMuted ? "0" : "1");
   try {
-    const p = await post(`/api/projects/${id}/leader`, { text });
-    if (projectId === id) {
-      project = p;
-      reply = [...(p.leader || [])].reverse().find((x) => x.from === "leader");
+    const res = await api(`/api/projects/${id}/leader?` + q, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+      signal: ctl.signal,
+    });
+    if (!res.ok) {
+      const msg = (await res.text()).trim();
+      bot.msg.remove();
+      leaderError(res.status === 429 ? "Daily limit reached. Come back tomorrow." : "The Leader couldn't answer: " + (msg || res.status));
+      return;
     }
+    await readEvents(res, (ev) => {
+      if (tid !== turnId || projectId !== id) return false;
+      switch (ev.type) {
+        case "delta":
+          thinking.remove();
+          said += ev.text;
+          bot.textEl.textContent = said;
+          if (!speaking()) setStatus("thinking", "Writing");
+          scrollDown();
+          break;
+        case "action":
+          thinking.remove();
+          if (!acts) { acts = make("div", "lacts"); bot.body.append(acts); }
+          acts.append(make("span", "chip", ev.text));
+          scrollDown();
+          break;
+        case "audio":
+          if (!firstAudioAt) firstAudioAt = performance.now();
+          if (gen === turnAudio) play(ev.audio);
+          break;
+        case "error":
+          leaderError(ev.text);
+          break;
+        case "project":
+          saved = ev.project;
+          break;
+        case "done": {
+          const t = ev.timings || {};
+          const sec = (ms) => (ms / 1000).toFixed(2) + " s";
+          const parts = [];
+          if (t.llm_first_text != null) parts.push("first text " + sec(t.llm_first_text));
+          if (firstAudioAt) parts.push("first audio " + sec(firstAudioAt - sentAt));
+          if (parts.length) addMeta(bot, null, parts.join(" · "), "timings");
+          break;
+        }
+      }
+    });
   } catch (e) {
-    bot.msg.remove();
-    if (projectId === id) leaderError(/limit/.test(e.message) ? "Daily limit reached. Come back tomorrow." : "The Leader couldn't answer: " + e.message);
+    if (e.name !== "AbortError") {
+      bot.msg.remove();
+      if (projectId === id) leaderError("Connection lost: " + e.message);
+    }
+  } finally {
+    thinking.remove();
+    leaderBusy = false;
+    if (inflight === ctl) inflight = null;
+    updateSend();
   }
-  leaderBusy = false;
   if (projectId !== id) return;
-  shownPosts = -1;
-  render();
+  if (saved) {
+    project = saved;
+    // The streamed bubble becomes the saved post, with links and the
+    // read-aloud button, without redrawing the log under the voice.
+    bot.textEl.replaceWith(richText(said.trim()));
+    addActions(bot);
+    shownPosts = (project.leader || []).length;
+    render();
+  } else if (tid !== turnId) {
+    if (!said && !acts) bot.msg.remove();
+    else addMeta(bot, null, "Stopped");
+  }
   loadProjects();
-  if (reply && !agentMuted) readAloud(reply.text);
-  else idleStatus();
+  if (tid === turnId && !speaking()) idleStatus();
 }
 
 // ---- actions ----

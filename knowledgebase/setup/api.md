@@ -17,7 +17,7 @@ without one. The page is the only client.
 | `DELETE /api/memory`, `DELETE /api/memory/{id}` | Forget everything; forget one. |
 | `GET /api/projects`, `POST /api/projects` | The user's projects (with `waiting`, decisions waiting on them, and ticket counts); create one (`{"name","brief"}`, at most 10). |
 | `GET /api/projects/{id}`, `DELETE ...` | A project with its tickets, decisions, Leader chat and the user's workers; delete it (refused while a worker is on one of its tickets). |
-| `POST /api/projects/{id}/leader` | `{"text"}` to the Leader; answers with the project once it has replied. Counts against `TURN_LIMIT`. |
+| `POST /api/projects/{id}/leader` | `{"text"}` to the Leader; answers with the project once it has replied. With `?stream=1` it streams NDJSON instead, like `/api/turn`: `delta {text}`, `action {text}` per tool run, `audio {audio,mime}` per sentence (unless `?speak=0`; `voice`, `speed` as for a turn), `error {text}`, `project {project}` as saved, `done {timings}`. The turn finishes and is saved even if the client disconnects. Counts against `TURN_LIMIT`. |
 | `POST /api/projects/{id}/decisions/{did}` | `{"text"}`: the user's answer in a decision's thread; the Leader then resolves it or asks a follow-up. |
 | `POST /api/projects/{id}/tickets/{tid}` | `{"status"}`: move a ticket no worker is on (not to `in_progress` or `review`). |
 | `GET /api/workers`, `POST /api/workers` | The user's workers; add one (at most 2), which creates its Sprite in the background. 503 when workers are not set up. |

@@ -62,12 +62,13 @@ type brain interface {
 }
 
 // piece is a bit of a streamed reply: text, the news that a web search has
-// started (so the page can say so while it runs), or a memory saved or
-// forgotten ("Remembered: Lives in Denver.").
+// started (so the page can say so while it runs), a memory saved or
+// forgotten ("Remembered: Lives in Denver."), or a Leader's action.
 type piece struct {
 	Text      string
 	Searching bool
 	Memory    string
+	Action    string // a Leader's tool call as done ("created T-3 (ready)")
 }
 
 func newBrain(cfg config) brain {

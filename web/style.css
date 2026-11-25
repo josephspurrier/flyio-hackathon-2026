@@ -164,6 +164,7 @@ body:not(.timings-on) .timings { display: none; }
 .pill:hover { background: var(--hover); color: var(--fg); }
 .pill[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .pill[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--accent) 88%, #000); }
+.pill.solo { width: 34px; padding: 0; justify-content: center; border-radius: 50%; }
 .pill.busy { opacity: .7; pointer-events: none; }
 .send { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 0;
   background: var(--fg); color: var(--bg); }
