@@ -24,7 +24,9 @@ make smoke   # headless Chrome against a FAKE server; needs Chrome and node
 port) and headless Chrome (fresh profile), opens home, a conversation
 link, and a project's Chat, Board, Decisions and New project at desktop
 and phone widths, adds a worker that finishes a ticket and opens its
-page, leaves a project and a worker page from the sidebar, changes the
+page (nested under its project in the sidebar, the composer addressed to
+it), sends it a message and waits for its answer and the read-aloud
+button, opens its gear, leaves a project and a worker page from the sidebar, changes the
 hash in place, and fails on any script error or a part that did not load. It
 also throws an error in the page on purpose and expects the server to log
 it (see Page errors). It exists because a start-up error (127d1c3) left

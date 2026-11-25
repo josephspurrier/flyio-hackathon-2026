@@ -39,10 +39,13 @@ type workerRec struct {
 	Mode    string    `json:"mode"`
 	Project string    `json:"project,omitempty"` // the project it takes tickets from
 	Ticket  string    `json:"ticket,omitempty"`  // the ticket it holds
+	Chat    string    `json:"chat,omitempty"`    // a chat message it has not answered yet
 	State   string    `json:"state"`             // setting up, ready, error
 	Error   string    `json:"error,omitempty"`
 	Offset  int64     `json:"offset"` // how much of the outbox is read
 	Created time.Time `json:"created"`
+
+	answered string // the chat apply saw answered, during one follow
 }
 
 const (
@@ -284,8 +287,10 @@ func (d *drivers) setMode(owner, name, mode, projectID string) (*workerRec, erro
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if mode == modeOff {
+	if mode == modeOff && w.Chat == "" {
 		err = d.api.stop(ctx, name, "worker")
+	} else if mode == modeOff {
+		// Left on to answer the chat; follow stops it after the reply.
 	} else {
 		err = d.api.start(ctx, name, "worker")
 	}
@@ -317,7 +322,7 @@ func (d *drivers) run(ctx context.Context) {
 
 func (d *drivers) tick(ctx context.Context, owner string) {
 	for _, w := range d.list(owner) {
-		if w.State != wReady || w.Project == "" {
+		if w.State != wReady || (w.Project == "" && w.Chat == "") {
 			continue
 		}
 		if err := d.follow(ctx, owner, w); err != nil {
@@ -346,21 +351,28 @@ func (d *drivers) follow(ctx context.Context, owner string, w *workerRec) error 
 	}
 	for _, line := range bytes.Split(b[:end], []byte("\n")) {
 		var e worker.Event
-		if json.Unmarshal(line, &e) != nil || e.Ticket == "" {
+		if json.Unmarshal(line, &e) != nil || (e.Ticket == "" && e.Chat == "") {
 			continue
 		}
 		d.apply(owner, w, e)
 	}
+	chat := w.Chat
+	stop := false
 	_, err = d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
 		for _, x := range ws {
 			if x.Name == w.Name {
 				x.Offset += int64(end + 1)
 				x.Ticket, x.Mode = w.Ticket, w.Mode
+				// A chat sent while this tick ran is still waiting.
+				if chat == "" && x.Chat == w.answered {
+					x.Chat = ""
+				}
+				stop = x.Mode == modeOff && x.Ticket == "" && x.Chat == ""
 			}
 		}
 		return ws, nil
 	})
-	if w.Mode == modeOff && w.Ticket == "" {
+	if stop {
 		d.api.stop(ctx, w.Name, "worker")
 	}
 	return err
@@ -369,7 +381,14 @@ func (d *drivers) follow(ctx context.Context, owner string, w *workerRec) error 
 // apply records one event on its ticket. A finished or failed ticket goes
 // to the Leader; a question becomes a decision for the user.
 func (d *drivers) apply(owner string, w *workerRec, e worker.Event) {
-	d.note(owner, w.Name, wlogLine{At: e.At, Kind: e.Kind, Project: w.Project, Ticket: e.Ticket, Text: e.Text, Commit: e.Commit})
+	d.note(owner, w.Name, wlogLine{At: e.At, Kind: e.Kind, Project: w.Project, Ticket: e.Ticket, Chat: e.Chat, Text: e.Text, Commit: e.Commit})
+	if e.Chat != "" {
+		// A chat is between the user and the worker: no ticket to update.
+		if (e.Kind == "replied" || e.Kind == "error") && e.Chat == w.Chat {
+			w.Chat, w.answered = "", e.Chat
+		}
+		return
+	}
 	var tell string
 	d.projects.update(owner, w.Project, func(p *project) error {
 		t := p.ticket(e.Ticket)
@@ -483,7 +502,11 @@ var errNothing = errors.New("nothing to do")
 // them in the order they were sent.
 func (d *drivers) send(ctx context.Context, name string, m worker.Message) error {
 	b, _ := json.Marshal(m)
-	f := fmt.Sprintf("%s/inbox/%d-%s.json", wDir, time.Now().UnixNano(), m.Ticket)
+	id := m.Ticket
+	if m.Chat != "" {
+		id = m.Chat
+	}
+	f := fmt.Sprintf("%s/inbox/%d-%s.json", wDir, time.Now().UnixNano(), id)
 	return d.api.write(ctx, name, f, b, "0600")
 }
 
@@ -513,4 +536,58 @@ func (d *drivers) answer(owner, projectID, ticketID, text string) error {
 	}
 	d.note(owner, holder, wlogLine{Kind: "answer", Project: projectID, Ticket: ticketID, Text: text})
 	return nil
+}
+
+// chat sends the user's message to a worker (ADR 0010, worker pages). An
+// off worker's service is started for it and stopped by follow once the
+// reply is in; a busy one answers after its ticket, since it works one
+// inbox file at a time. It returns the chat's id, which the reply's events
+// carry.
+func (d *drivers) chat(owner, name, text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", errors.New("say something")
+	}
+	id := fmt.Sprintf("c-%d", time.Now().UnixNano())
+	var w workerRec
+	_, err := d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+		for _, x := range ws {
+			if x.Name == name {
+				if x.State != wReady {
+					return ws, errors.New("the worker is " + x.State)
+				}
+				x.Chat = id
+				w = *x
+				return ws, nil
+			}
+		}
+		return ws, errNoWorker
+	})
+	if err != nil {
+		return "", err
+	}
+	m := worker.Message{Kind: "chat", Chat: id, Text: clip(text, 8000)}
+	if p, err := d.projects.get(owner, w.Project); err == nil && w.Project != "" {
+		m.Project, m.Folder = p.Name, p.Slug
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	err = d.send(ctx, name, m)
+	if err == nil && w.Mode == modeOff {
+		err = d.api.start(ctx, name, "worker")
+	}
+	if err != nil {
+		d.edit(owner, func(ws []*workerRec) ([]*workerRec, error) {
+			for _, x := range ws {
+				if x.Name == name && x.Chat == id {
+					x.Chat = ""
+				}
+			}
+			return ws, nil
+		})
+		return "", err
+	}
+	d.note(owner, name, wlogLine{Kind: "say", Project: w.Project, Chat: id, Text: text})
+	d.nudge()
+	return id, nil
 }

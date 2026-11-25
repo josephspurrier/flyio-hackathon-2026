@@ -66,8 +66,7 @@ body.app { display: flex; height: 100dvh; overflow: hidden; }
 .side-link:hover { background: var(--hover); }
 .side-link .count { margin-left: auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .conversations { margin-top: 2px; }
-.group { font-size: 12px; font-weight: 600; color: var(--muted); padding: 12px 10px 4px;
-  text-transform: uppercase; letter-spacing: .04em; }
+.group { font-size: 12px; font-weight: 550; color: var(--muted); padding: 8px 10px 3px 12px; }
 .conv { position: relative; display: flex; align-items: center; border-radius: 8px; }
 .conv a { flex: 1; min-width: 0; padding: 8px 10px; color: var(--fg-2); text-decoration: none;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; border-radius: 8px; }
@@ -281,6 +280,23 @@ body.login button:hover { background: color-mix(in srgb, var(--accent) 88%, #000
 .side-head .count { font-size: 11px; }
 .side-head .icon-btn { width: 26px; height: 26px; margin-left: auto; }
 .side-head .icon-btn svg { width: 15px; height: 15px; }
+/* The headings fold their lists; a project folds its workers. */
+.side-fold { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 0; border: 0; background: none;
+  color: inherit; font: inherit; text-transform: uppercase; letter-spacing: .04em; cursor: pointer; }
+.side-fold svg, .pfold svg { width: 13px; height: 13px; transition: transform .15s; transform: rotate(90deg); }
+.side-fold[aria-expanded="false"] svg, .pfold[aria-expanded="false"] svg { transform: none; }
+.side-fold:hover { color: var(--fg-2); }
+.folded { display: none; }
+.group { cursor: pointer; user-select: none; display: flex; align-items: center; gap: 4px; }
+.group svg { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .15s; }
+.group.shut svg { transform: none; }
+.pfold { flex: none; width: 22px; height: 22px; margin-left: 4px; display: grid; place-items: center; border: 0; border-radius: 6px;
+  background: none; color: var(--muted); }
+.pfold:hover { background: var(--active); }
+.pfold.none { visibility: hidden; }
+.project-item a { padding-left: 2px; }
+.conv.sub a { display: flex; align-items: center; gap: 8px; padding-left: 34px; font-size: 13.5px; }
+.conv.sub .wsub, .workers-list .wsub { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .projects-list .conv .count { margin-right: 8px; font-size: 11px; cursor: pointer; }
 .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
 .btn:disabled { opacity: .5; }
@@ -314,14 +330,16 @@ body.login button:hover { background: color-mix(in srgb, var(--accent) 88%, #000
 .workers-list .wsub { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 a.wdot { display: inline-block; }
 .wdots a.wdot { width: 10px; height: 10px; }
-.wbar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  max-width: 760px; margin: 0 auto; padding: 12px 20px; background: var(--bg); border-bottom: 1px solid var(--line); }
-.wbar select { font: inherit; font-size: 13.5px; color: inherit; padding: 5px 10px; border: 1px solid var(--line);
-  border-radius: 999px; background: var(--panel); max-width: 100%; }
-.wbar-state { display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--fg-2); margin-right: auto; min-width: 0; }
-.wbar .werr { color: var(--err); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
-.wbar .page-error { flex-basis: 100%; margin: 0; }
-@media (max-width: 600px) { .wbar-state { flex-basis: 100%; } .wbar select { flex: 1; min-width: 0; } }
+/* The worker's settings, a popover under the header's gear. */
+.wstate { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); min-width: 0;
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wstate .werr { color: var(--err); }
+@media (max-width: 600px) { .wstate span:not(.wdot) { display: none; } }
+.popover.down { top: 40px; bottom: auto; left: auto; right: 0; }
+.popover .page-error { margin: 0 10px 8px; }
+.wremove { display: flex; align-items: center; gap: 8px; width: calc(100% - 20px); margin: 4px 10px 10px; justify-content: center; }
+.wremove svg { width: 15px; height: 15px; }
+.msg.event.wpending .text { color: var(--muted); font-size: 13px; }
 .msg.user .from { display: block; margin-bottom: 4px; }
 .msg.wtools .body { padding-top: 0; }
 .msg.wtools summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 4px 0; }

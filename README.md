@@ -38,9 +38,13 @@ browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
   the work into tickets and answers out loud. The Board and Decisions are
   full pages beside the Leader's chat. Add up to two workers from the
   sidebar, each its own Sprite, set them to take one ticket or keep going,
-  and they write the code and push it to a GitHub repo. Each worker has its
-  own page with its whole conversation: the tickets it got, what it said,
-  the commands it ran, its questions and your answers, and the commit. A worker that needs you asks
+  and they write the code and push it to a GitHub repo. The sidebar has
+  three levels: chats, projects with their workers under them, and the
+  workers no project has. Each worker's page is a chat: its tickets, what
+  it said, the commands it ran, its questions and your answers, the
+  commit, and anything you type or say to it, which it answers from its
+  own checkout (after the ticket it is on) and reads aloud. It commits and
+  pushes from a chat only when you ask. A worker that needs you asks
   a decision (the badge counts them); the Leader reviews finished work and
   approves it or sends it back.
 - **No keys on the server.** Anthropic, Deepgram and Tigris are reached

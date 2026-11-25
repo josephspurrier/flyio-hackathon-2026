@@ -106,7 +106,8 @@ const STATE = `(() => { const $ = (id) => document.getElementById(id); const sho
   nav: shown("project-nav"), board: shown("project-board"), decisions: shown("project-decisions"), create: shown("project-create"),
   composer: shown("composer-wrap"), columns: document.querySelectorAll("#project-board .column").length, chips: document.querySelectorAll("#log .lacts .chip").length,
   placeholder: $("input")?.placeholder || "", hash: location.hash,
-  workers: $("workers-list")?.innerText || "", wbar: shown("worker-bar"), tickets: document.querySelectorAll("#log .msg.user .from").length,
+  workers: $("workers-list")?.innerText || "", wbar: shown("worker-menu-anchor"), nested: document.querySelectorAll("#projects-list .conv.sub").length,
+  log: $("log")?.innerText || "", readable: document.querySelectorAll("#log .msg.bot .actions").length, tickets: document.querySelectorAll("#log .msg.user .from").length,
   dones: document.querySelectorAll("#log .msg.wdone").length, steps: document.querySelectorAll("#log .wtools").length,
   wproject: $("worker-project")?.value || "", wmode: $("worker-mode")?.value || "", dotLinks: document.querySelectorAll("#project-dots a.wdot").length }; })()`;
 
@@ -130,14 +131,15 @@ async function visit(name, hash, checks, width = 1400) {
 }
 
 const always = (s) => ({ "avatar has the user's initial": s.avatar === "j", "conversation list loaded": s.list.includes("hello smoke"),
-  "projects list loaded": s.projects.includes("Smoke project"), "workers list loaded": s.workers.includes("Worker 1"), ...(s.hash.startsWith("#/w/") ? {} : { "no worker bar": !s.wbar }) });
+  "projects list loaded": s.projects.includes("Smoke project"), "worker nested under its project": s.nested === 1 && s.projects.includes("Worker 1"), "Workers lists only loose ones": !s.workers.includes("Worker 1"),
+  ...(s.hash.startsWith("#/w/") ? {} : { "no worker gear": !s.wbar }) });
 
 for (const width of [1400, 390]) {
   await visit("home", "", (s) => ({ ...always(s), "empty state shown": s.empty, "title is New conversation": s.title === "New conversation", "no project switch": !s.nav }), width);
   await visit("conversation link", `#/c/${convId}`, (s) => ({ ...always(s), "messages loaded": s.msgs >= 2, "title is the conversation's": s.title === "hello smoke" }), width);
   await visit("project chat", `#/p/${proj.id}/chat`, (s) => ({ ...always(s), "title is the project's": s.title === "Smoke project", "project switch shown": s.nav, "Leader chat loaded": s.msgs >= 2, "action chips shown": s.chips >= 1, "composer talks to the Leader": s.placeholder.includes("Leader") }), width);
   await visit("project board", `#/p/${proj.id}/board`, (s) => ({ ...always(s), "board shown": s.board, "six columns": s.columns === 6, "composer shown": s.composer, "worker dots link to pages": s.dotLinks === 1 }), width);
-  await visit("worker page", `#/w/${wkr.name}`, (s) => ({ ...always(s), "title is Worker 1": s.title === "Worker 1", "worker bar shown": s.wbar, "composer hidden": !s.composer,
+  await visit("worker page", `#/w/${wkr.name}`, (s) => ({ ...always(s), "title is Worker 1": s.title === "Worker 1", "worker gear shown": s.wbar, "composer shown": s.composer, "composer talks to the worker": s.placeholder === "Message Worker 1",
     "no project switch": !s.nav, "ticket shown": s.tickets >= 1, "steps shown": s.steps >= 1, "done card shown": s.dones === 1,
     "project chosen": s.wproject === proj.id, "mode off after one ticket": s.wmode === "off" }), width);
   await visit("project decisions", `#/p/${proj.id}/decisions`, (s) => ({ ...always(s), "decisions shown": s.decisions }), width);
@@ -166,12 +168,37 @@ await evaluate(`document.querySelector('#projects-list a').click()`);
 await sleep(1200);
 let wp = await evaluate(STATE);
 wp.title === "Smoke project" && !wp.wbar && wp.nav && wp.composer ? pass("project opens from a worker page") : fail("worker to project: " + JSON.stringify(wp));
-await evaluate(`document.querySelector('#workers-list a').click()`);
+await evaluate(`document.querySelector('#projects-list .conv.sub a').click()`);
 await sleep(1200);
 await evaluate(`document.querySelector('#conversations a').click()`);
 await sleep(1200);
 wp = await evaluate(STATE);
 wp.title === "hello smoke" && !wp.wbar && wp.composer && wp.dones === 0 ? pass("conversation opens from a worker page") : fail("worker to conversation: " + JSON.stringify(wp));
+pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
+
+// A message to the worker from its page: the fake answers from its
+// checkout, the reply lands with a read-aloud button, and the worker goes
+// back to off. The gear opens its settings.
+console.log("chat with a worker");
+pageErrors = [];
+await evaluate(`location.hash = "#/w/${wkr.name}"`);
+await sleep(1200);
+await evaluate(`(() => { const i = document.getElementById("input"); i.value = "what is in the repo"; i.dispatchEvent(new Event("input")); document.getElementById("composer").requestSubmit(); })()`);
+try {
+  await until("the worker's reply", async () => ((await evaluate(STATE))?.log || "").includes("You said: what is in the repo"), 15000);
+  pass("the worker answered the message");
+} catch (e) { fail(e.message + ": " + JSON.stringify(await evaluate(STATE))); }
+await sleep(1500);
+let c = await evaluate(STATE);
+c.log.includes("what is in the repo") && c.readable >= 1 && c.wmode === "off" ? pass("message, reply and read-aloud shown") : fail("worker chat: " + JSON.stringify(c));
+await evaluate(`document.getElementById("worker-settings").click()`);
+await sleep(300);
+(await evaluate(`!document.getElementById("worker-menu").hidden`)) ? pass("the gear opens the worker's settings") : fail("worker gear");
+if (process.env.SHOTS) {
+  const { result } = await cdp("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(process.env.SHOTS, "worker-chat-1400.png"), Buffer.from(result.data, "base64"));
+}
+await evaluate(`document.body.click()`);
 pageErrors.length ? fail("script errors: " + pageErrors.join("; ")) : pass("no script errors");
 
 // The back button and an edited address change only the hash.

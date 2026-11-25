@@ -24,6 +24,7 @@ const VIEWS = ["chat", "board", "decisions"];
 let projectId = "";      // the open project; "" when a conversation is open
 let view = "";           // chat, board, decisions, new (the create form), or worker (workers.js)
 let projectList = [];
+let workerList = [];     // workers.js fills it; declared here because the sidebar's projects list their workers
 let project = null;
 let pollTimer = 0;
 let openTicket = "";
@@ -53,6 +54,8 @@ async function loadProjects() {
   pj.badge.textContent = waiting ? String(waiting) : "";
   pj.badge.title = waiting ? `${waiting} decision${waiting > 1 ? "s" : ""} waiting on you` : "";
   renderProjectList();
+  // Which workers are loose (under Workers) depends on the projects.
+  if (typeof renderWorkerList === "function") renderWorkerList();
 }
 
 function renderProjectList() {
@@ -62,7 +65,17 @@ function renderProjectList() {
     return;
   }
   for (const p of projectList) {
+    // A project's workers sit under it, folded with its chevron.
+    const mine = workerList.filter((w) => w.project === p.id);
+    const shut = folded("project:" + p.id) && !mine.some((w) => w.name === workerName);
     const row = make("div", "conv project-item" + (p.id === projectId ? " active" : ""));
+    const fold = make("button", "pfold" + (mine.length ? "" : " none"));
+    fold.type = "button";
+    fold.append(icon("chevron"));
+    fold.setAttribute("aria-expanded", String(!shut));
+    fold.setAttribute("aria-label", (shut ? "Show" : "Hide") + " the workers of " + p.name);
+    fold.addEventListener("click", () => { setFolded("project:" + p.id, !shut); renderProjectList(); });
+    row.append(fold);
     const a = make("a", "", p.name);
     a.href = `#/p/${p.id}/chat`;
     a.title = p.name;
@@ -75,6 +88,7 @@ function renderProjectList() {
       row.append(n);
     }
     pj.list.append(row);
+    if (!shut) for (const w of mine) pj.list.append(workerRow(w, true));
   }
 }
 
@@ -157,8 +171,9 @@ function showView() {
   const page = view === "board" || view === "decisions" || view === "new";
   el.scroll.hidden = page;
   pj.page.hidden = !page;
-  pj.composer.hidden = view === "new" || view === "worker";
-  wk.bar.hidden = view !== "worker";
+  pj.composer.hidden = view === "new";
+  wk.anchor.hidden = wk.state.hidden = view !== "worker";
+  if (view !== "worker") toggleWorkerMenu(false);
   pj.nav.hidden = pj.dots.hidden = pj.del.hidden = !inProject;
   pj.create.hidden = view !== "new";
   pj.board.hidden = view !== "board";

@@ -89,11 +89,36 @@ SDK models projects, tickets or decisions, so that is our own state.
   (its tool actions as chips, a worker's news as an "Update" card); Board
   and Decisions are full pages, and the topbar has the project's name, a
   dot per worker (a link to its page) and the switch.
-- **Worker pages:** workers sit in the sidebar under projects; each opens
-  at `#/w/<name>` with its conversation in the main log (the ticket as the
-  user's message, its text as replies, its commands folded as "Ran N
-  steps", a question card linking to Decisions, your answer, a Done card
-  with the commit) and a bar to choose its project and mode or remove it.
+- **The sidebar's levels:** New chat and Memory; then Chats (grouped by
+  day); then Projects, each with its workers nested under it; then
+  Workers, only those with no project. Every heading, day group and
+  project folds, remembered per browser (`fold:` keys in localStorage).
+  The first sidebar was one flat list of conversations with projects and
+  workers dropped in the middle, which read as conversations with extras.
+- **Worker pages:** each opens at `#/w/<name>` and reads like a chat: the
+  ticket as the user's message, its text as replies, its commands folded
+  as "Ran N steps", a question card linking to Decisions, your answer, a
+  Done card with the commit, and your own messages to it. Its project,
+  mode and Remove sit behind a gear in the header, with its state beside
+  it, so the conversation is the page.
+- **Chatting with a worker** (`POST /api/workers/{name}/chat`, `{text}`),
+  typed or spoken (speech to `/api/turn?transcribe=1`, then sent as
+  text). The hub writes a `chat` message (id `c-<digits>`) to the worker's
+  inbox and sets `chat` on its record until a `replied` or `error` event
+  with that id comes back. The worker handles its inbox in order, so a
+  chat sent during a ticket waits for it; the page shows "Queued: it will
+  answer after T-n". A worker that is off has its service started for the
+  chat and stopped again after the reply. On the worker, a chat uses its
+  own prompt (brief, read aloud, look before answering) and tools: the
+  ticket tools minus `finish`/`ask`, plus `push`, which commits and pushes
+  only when the user asks; uncommitted changes are discarded at the next
+  ticket. The last 12 exchanges are kept in `state/chat.json`, so it
+  remembers the conversation. The checkout is cloned or refreshed first
+  unless it has uncommitted work from an earlier chat. The reply is not
+  streamed: the worker may be minutes away behind a ticket, so the page
+  polls every second while a chat waits and reads the reply aloud when it
+  lands, unless the agent is muted. A chat spends one of the user's daily
+  turns.
   The hub keeps that history per worker in
   `DATA_DIR/workers/log/<owner>/<name>.jsonl` (`workerlog.go`), written as
   it sends tickets and answers and reads events, cut to the newest 400

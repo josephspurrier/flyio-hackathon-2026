@@ -81,6 +81,7 @@ func (a *app) routes() http.Handler {
 	mux.Handle("GET /api/workers", a.api(a.listWorkers))
 	mux.Handle("POST /api/workers", a.api(a.addWorker))
 	mux.Handle("GET /api/workers/{name}", a.api(a.getWorker))
+	mux.Handle("POST /api/workers/{name}/chat", a.api(a.chatWorker))
 	mux.Handle("POST /api/workers/{name}", a.api(a.setWorker))
 	mux.Handle("DELETE /api/workers/{name}", a.api(a.removeWorker))
 	return securityHeaders(mux)

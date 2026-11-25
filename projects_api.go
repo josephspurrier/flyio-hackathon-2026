@@ -299,6 +299,30 @@ func (a *app) getWorker(w http.ResponseWriter, r *http.Request, user string) {
 	writeJSON(w, p)
 }
 
+// chatWorker sends the user's message to a worker and answers at once with
+// the chat's id: the reply comes through the outbox, in seconds or after
+// the ticket the worker is on, and the page polls GET /api/workers/{name}.
+func (a *app) chatWorker(w http.ResponseWriter, r *http.Request, user string) {
+	if !a.needWorkers(w) {
+		return
+	}
+	var in struct{ Text string }
+	if err := readJSON(r, &in); err != nil || strings.TrimSpace(in.Text) == "" {
+		http.Error(w, "say something", http.StatusBadRequest)
+		return
+	}
+	if !a.auth.spend(user) {
+		http.Error(w, "daily limit reached", http.StatusTooManyRequests)
+		return
+	}
+	id, err := a.workers.chat(userHash(user), r.PathValue("name"), in.Text)
+	if err != nil {
+		httpErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]string{"chat": id})
+}
+
 func (a *app) setWorker(w http.ResponseWriter, r *http.Request, user string) {
 	if !a.needWorkers(w) {
 		return

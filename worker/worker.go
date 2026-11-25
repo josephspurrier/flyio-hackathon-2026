@@ -1,8 +1,8 @@
 // Package worker is the program that runs on each worker Sprite (ADR 0010).
 //
 // It is a Sprites service, so it must never exit: the service manager
-// restarts anything that does. It watches inbox/ for tickets and answers
-// the hub writes there, works one at a time with a Claude tool loop in a
+// restarts anything that does. It watches inbox/ for tickets, answers and
+// chat messages the hub writes there, works one at a time with a Claude tool loop in a
 // clone of the worker repo, and appends what it does as JSON lines to
 // outbox/events.jsonl, which the hub reads by byte offset. Nothing here
 // reaches the hub: the hub is private and the worker cannot call it.
@@ -29,9 +29,11 @@ import (
 
 // Message is one inbox file.
 type Message struct {
-	Kind    string `json:"kind"` // ticket or answer
+	Kind    string `json:"kind"` // ticket, answer or chat
 	Ticket  string `json:"ticket"`
-	Folder  string `json:"folder"` // the project's folder in the repo
+	Chat    string `json:"chat,omitempty"` // for kind chat: its id, c-<digits>
+	Text    string `json:"text,omitempty"` // for kind chat: what the user said
+	Folder  string `json:"folder"`         // the project's folder in the repo
 	Project string `json:"project"`
 	Title   string `json:"title,omitempty"`
 	Body    string `json:"body,omitempty"`
@@ -43,7 +45,8 @@ type Message struct {
 type Event struct {
 	At     time.Time `json:"at"`
 	Ticket string    `json:"ticket"`
-	Kind   string    `json:"kind"` // started, text, tool, question, done, error
+	Chat   string    `json:"chat,omitempty"` // set on a chat's events instead of Ticket
+	Kind   string    `json:"kind"`           // started, text, tool, question, done, replied, error
 	Text   string    `json:"text"`
 	Commit string    `json:"commit,omitempty"`
 }
@@ -116,13 +119,17 @@ func (w *worker) drain(ctx context.Context) {
 			err = json.Unmarshal(b, &m)
 		}
 		var last Event
-		if err != nil || !validTicket(m.Ticket) {
-			last = Event{Kind: "error", Ticket: m.Ticket, Text: fmt.Sprintf("bad inbox file %s: %v", filepath.Base(n), err)}
+		valid := validTicket(m.Ticket)
+		if m.Kind == "chat" {
+			valid = validID("c-", m.Chat)
+		}
+		if err != nil || !valid {
+			last = Event{Kind: "error", Ticket: m.Ticket, Chat: m.Chat, Text: fmt.Sprintf("bad inbox file %s: %v", filepath.Base(n), err)}
 		} else if last, err = w.handle(ctx, m); err != nil {
 			if ctx.Err() != nil {
 				return // stopped: leave the file to start again
 			}
-			last = Event{Kind: "error", Ticket: m.Ticket, Text: err.Error()}
+			last = Event{Kind: "error", Ticket: m.Ticket, Chat: m.Chat, Text: err.Error()}
 		}
 		// Moved before the last event goes out: the hub may stop the
 		// service the moment it reads that event, and a file still in
@@ -132,16 +139,20 @@ func (w *worker) drain(ctx context.Context) {
 	}
 }
 
-func validTicket(s string) bool {
-	if !strings.HasPrefix(s, "T-") || len(s) > 12 {
+func validTicket(s string) bool { return validID("T-", s) }
+
+// validID is a prefix and up to 20 digits: a ticket (T-12) or a chat
+// (c-1764000000000000000).
+func validID(prefix, s string) bool {
+	if !strings.HasPrefix(s, prefix) || len(s) > len(prefix)+20 || len(s) == len(prefix) {
 		return false
 	}
-	for _, c := range s[2:] {
+	for _, c := range s[len(prefix):] {
 		if c < '0' || c > '9' {
 			return false
 		}
 	}
-	return len(s) > 2
+	return true
 }
 
 func (w *worker) emit(e Event) {
@@ -199,6 +210,8 @@ func (w *worker) handle(ctx context.Context, m Message) (Event, error) {
 		res := append(st.Results, anthropic.NewToolResultBlock(st.AskID, "The answer: "+m.Answer, false))
 		msgs := append(st.Messages, anthropic.NewUserMessage(res...))
 		return w.loop(ctx, st.Msg, repo, msgs)
+	case "chat":
+		return w.chat(ctx, m, repo)
 	}
 	return Event{}, fmt.Errorf("unknown message kind %q", m.Kind)
 }
@@ -254,7 +267,7 @@ const maxRounds = 60
 
 func (w *worker) loop(ctx context.Context, m Message, repo string, msgs []anthropic.MessageParam) (Event, error) {
 	for round := 0; round < maxRounds; round++ {
-		msg, err := w.model.next(ctx, msgs)
+		msg, err := w.model.next(ctx, false, msgs)
 		if err != nil {
 			return Event{}, fmt.Errorf("model: %w", err)
 		}
@@ -291,7 +304,7 @@ func (w *worker) loop(ctx context.Context, m Message, repo string, msgs []anthro
 			if summary == "" {
 				summary = lastText(msg)
 			}
-			commit, err := w.push(ctx, repo, m)
+			commit, err := w.push(ctx, repo, m.Ticket+": "+clip(m.Title, 70))
 			if err != nil {
 				return Event{}, fmt.Errorf("push: %w", err)
 			}
@@ -341,10 +354,123 @@ func clip(t string, n int) string {
 	return t
 }
 
+// --- chat ---
+
+// A chat is the owner talking to this worker directly, from its page in the
+// app: the same machine, clone and tools as a ticket, without the board.
+// The conversation is kept in state/chat.json, the newest chatTurns turns
+// of it, so the worker remembers what was said across messages and
+// restarts. A chat waits behind a ticket in the inbox: the worker works one
+// message at a time, and cutting into a ticket's tool loop could leave its
+// commit half made.
+
+const chatSystemPrompt = `You are a coding worker on a Linux machine of your own, with a clone of a git repository and the tools to read, write and edit files and run commands. The person who owns you is talking to you directly, typed or spoken. A spoken message is a transcript and may have misheard words; your reply may be read aloud.
+
+- Answer briefly and plainly: a few sentences, no tables or headings, lists only when asked. Lead with the answer.
+- Look before you answer: read the files or run the command instead of guessing, and say what you checked.
+- You also work tickets from a project board; those arrive separately. Here you talk and do what you are asked.
+- Commit and push only when asked, with the push tool. Changes you do not push are thrown away when your next ticket starts, so say so if you leave any.
+- When you change files, stay in the project's folder unless told otherwise. No secrets in files or replies.`
+
+var chatTools = append(append([]anthropic.ToolUnionParam{}, tools[:6]...),
+	tool("push", "Commit every change in the repository and push it to main. Only when the user asked for it.",
+		map[string]any{"message": str("The commit message, one line.")}, "message"))
+
+const (
+	chatTurns  = 12
+	chatRounds = 30
+)
+
+type chatState struct {
+	Turns [][]anthropic.MessageParam `json:"turns"`
+}
+
+func (w *worker) chat(ctx context.Context, m Message, repo string) (Event, error) {
+	if err := w.ready(ctx, repo); err != nil {
+		return Event{}, fmt.Errorf("git: %w", err)
+	}
+	p := filepath.Join(w.cfg.Dir, "state", "chat.json")
+	var st chatState
+	if b, err := os.ReadFile(p); err == nil {
+		json.Unmarshal(b, &st)
+	}
+	var msgs []anthropic.MessageParam
+	for _, t := range st.Turns {
+		msgs = append(msgs, t...)
+	}
+	start := len(msgs)
+	text := m.Text
+	if m.Project != "" {
+		text = fmt.Sprintf("(Your project is %q, in the folder %s/.)\n\n%s", m.Project, m.Folder, text)
+	}
+	msgs = append(msgs, anthropic.NewUserMessage(anthropic.NewTextBlock(text)))
+	for round := 0; round < chatRounds; round++ {
+		msg, err := w.model.next(ctx, true, msgs)
+		if err != nil {
+			return Event{}, fmt.Errorf("model: %w", err)
+		}
+		msgs = append(msgs, msg.ToParam())
+		var results []anthropic.ContentBlockParamUnion
+		for _, block := range msg.Content {
+			switch b := block.AsAny().(type) {
+			case anthropic.TextBlock:
+				if t := strings.TrimSpace(b.Text); t != "" {
+					w.emit(Event{Kind: "text", Chat: m.Chat, Text: clip(t, 4000)})
+				}
+			case anthropic.ToolUseBlock:
+				var in map[string]any
+				json.Unmarshal([]byte(b.JSON.Input.Raw()), &in)
+				var out string
+				var err error
+				if b.Name == "push" {
+					w.emit(Event{Kind: "tool", Chat: m.Chat, Text: clip("git push: "+s(in, "message"), 300)})
+					var c string
+					if c, err = w.push(ctx, repo, clip(s(in, "message"), 100)); err == nil {
+						out = "Pushed commit " + c + "."
+						if c == "" {
+							out = "Nothing to commit."
+						}
+					}
+				} else {
+					w.emit(Event{Kind: "tool", Chat: m.Chat, Text: clip(describe(b.Name, in), 300)})
+					out, err = runTool(ctx, repo, b.Name, in)
+				}
+				if err != nil {
+					out = "Error: " + err.Error()
+				}
+				results = append(results, anthropic.NewToolResultBlock(b.ID, out, err != nil))
+			}
+		}
+		if msg.StopReason != anthropic.StopReasonToolUse || len(results) == 0 {
+			st.Turns = append(st.Turns, msgs[start:])
+			st.Turns = st.Turns[max(0, len(st.Turns)-chatTurns):]
+			b, _ := json.Marshal(st)
+			os.WriteFile(p, b, 0o600)
+			return Event{Kind: "replied", Chat: m.Chat}, nil
+		}
+		msgs = append(msgs, anthropic.NewUserMessage(results...))
+	}
+	return Event{}, fmt.Errorf("gave up after %d rounds", chatRounds)
+}
+
+// ready makes sure there is a clone. A clean one is brought up to date
+// with main; one with changes (from an earlier chat) is left as it is.
+func (w *worker) ready(ctx context.Context, repo string) error {
+	if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
+		return w.fresh(ctx, repo)
+	}
+	if st, err := w.git(ctx, repo, "status", "--porcelain"); err == nil && st == "" {
+		return w.fresh(ctx, repo)
+	}
+	return nil
+}
+
 // --- the model ---
 
+// next is one model call; chat picks the chat prompt and tools over the
+// ticket ones.
 type model interface {
-	next(ctx context.Context, msgs []anthropic.MessageParam) (*anthropic.Message, error)
+	next(ctx context.Context, chat bool, msgs []anthropic.MessageParam) (*anthropic.Message, error)
 }
 
 type claude struct {
@@ -363,7 +489,7 @@ func newClaude(cfg Config) *claude {
 	return &claude{cfg: cfg, client: anthropic.NewClient(opts...)}
 }
 
-func (c *claude) next(ctx context.Context, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
+func (c *claude) next(ctx context.Context, chat bool, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
 	// The conversation grows by a round each call: a cache breakpoint on
 	// the newest message makes each call pay only for what is new.
 	last := msgs[len(msgs)-1]
@@ -378,6 +504,9 @@ func (c *claude) next(ctx context.Context, msgs []anthropic.MessageParam) (*anth
 		System:    []anthropic.TextBlockParam{{Text: systemPrompt}},
 		Tools:     tools,
 		Messages:  msgs,
+	}
+	if chat {
+		p.System, p.Tools = []anthropic.TextBlockParam{{Text: chatSystemPrompt}}, chatTools
 	}
 	if c.cfg.Effort != "" {
 		p.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(c.cfg.Effort)}
@@ -399,8 +528,11 @@ func (c *claude) next(ctx context.Context, msgs []anthropic.MessageParam) (*anth
 // when the ticket says "ask", and finishes: the whole path with no key.
 type fakeModel struct{ n int }
 
-func (f *fakeModel) next(_ context.Context, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
+func (f *fakeModel) next(_ context.Context, chat bool, msgs []anthropic.MessageParam) (*anthropic.Message, error) {
 	f.n++
+	if chat {
+		return f.chat(msgs)
+	}
 	first := ""
 	if u := msgs[0].OfUser; u != nil && len(u.Content) > 0 && u.Content[0].OfText != nil {
 		first = u.Content[0].OfText.Text
@@ -431,6 +563,30 @@ func (f *fakeModel) next(_ context.Context, msgs []anthropic.MessageParam) (*ant
 		content = fmt.Sprintf(`[{"type":"tool_use","id":"f%d","name":"finish","input":{"summary":"Wrote %s/%s.md."}}]`, f.n, folder, strings.ToLower(ticket))
 	}
 	raw := fmt.Sprintf(`{"id":"msg_fake","type":"message","role":"assistant","model":"fake","content":%s,"stop_reason":"tool_use","usage":{"input_tokens":1,"output_tokens":1}}`, content)
+	var m anthropic.Message
+	return &m, json.Unmarshal([]byte(raw), &m)
+}
+
+// chat answers a chat: it lists the repository, then says what it heard.
+func (f *fakeModel) chat(msgs []anthropic.MessageParam) (*anthropic.Message, error) {
+	said := ""
+	for i := len(msgs) - 1; i >= 0 && said == ""; i-- {
+		if u := msgs[i].OfUser; u != nil && len(u.Content) > 0 && u.Content[0].OfText != nil {
+			said = u.Content[0].OfText.Text
+		}
+	}
+	if i := strings.LastIndex(said, "\n\n"); i >= 0 {
+		said = said[i+2:]
+	}
+	last := msgs[len(msgs)-1].OfUser
+	var content, stop string
+	if last != nil && len(last.Content) > 0 && last.Content[0].OfToolResult != nil {
+		in, _ := json.Marshal([]map[string]string{{"type": "text", "text": "You said: " + said + ". The repository is listed above."}})
+		content, stop = string(in), "end_turn"
+	} else {
+		content, stop = fmt.Sprintf(`[{"type":"tool_use","id":"c%d","name":"bash","input":{"command":"ls"}}]`, f.n), "tool_use"
+	}
+	raw := fmt.Sprintf(`{"id":"msg_fake","type":"message","role":"assistant","model":"fake","content":%s,"stop_reason":%q,"usage":{"input_tokens":1,"output_tokens":1}}`, content, stop)
 	var m anthropic.Message
 	return &m, json.Unmarshal([]byte(raw), &m)
 }
@@ -588,14 +744,14 @@ func (w *worker) fresh(ctx context.Context, repo string) error {
 // push commits everything and pushes to main, rebasing on whatever the
 // other worker pushed meanwhile. It returns the commit, or "" when there
 // was nothing to commit.
-func (w *worker) push(ctx context.Context, repo string, m Message) (string, error) {
+func (w *worker) push(ctx context.Context, repo, message string) (string, error) {
 	if _, err := w.git(ctx, repo, "add", "-A"); err != nil {
 		return "", err
 	}
 	if st, _ := w.git(ctx, repo, "status", "--porcelain"); st == "" {
 		return "", nil
 	}
-	if _, err := w.git(ctx, repo, "commit", "-q", "-m", m.Ticket+": "+clip(m.Title, 70)); err != nil {
+	if _, err := w.git(ctx, repo, "commit", "-q", "-m", message); err != nil {
 		return "", err
 	}
 	var err error

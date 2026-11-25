@@ -1,22 +1,30 @@
 // Workers (ADR 0010): each one is its own Sprite running the coding loop.
-// They are listed in the sidebar and each has a page at #/w/<name>: its
-// conversation (the tickets sent to it, what it said and ran, its
-// questions, your answers, the summary and commit) in the main log, and a
-// bar above it to give it a project, turn it on or off, or remove it.
+// In the sidebar a worker sits under its project, or under Workers when it
+// has none. Each has a page at #/w/<name> that reads like a chat: the
+// tickets sent to it, what it said and ran, its questions, your answers,
+// the summary and commit, and your own messages to it, typed or spoken in
+// the same composer as a conversation. A gear in the header holds its
+// project, its mode and Remove.
+//
+// A message goes to POST /api/workers/{name}/chat and is answered by the
+// worker on its Sprite, in its checkout, maybe minutes later (after the
+// ticket it is on). So the reply is not streamed: the page polls the
+// worker (every second while a message waits, else every 3 s) and reads
+// the reply aloud, unless the agent is muted, when it lands.
 //
 // A worker page is a mode of the main view like a project: projects.js's
-// `view` is "worker" and `projectId` is empty. The open page is polled
-// every 3 s and the sidebar every 10 s; GET /api/workers/{name} and
-// GET /api/workers are all it reads.
+// `view` is "worker" and `projectId` is empty. The sidebar is polled every
+// 10 s; GET /api/workers/{name} and GET /api/workers are all it reads.
 "use strict";
 
 const wk = {
   head: $("workers-head"), list: $("workers-list"), add: $("new-worker"),
-  bar: $("worker-bar"), state: $("worker-state"), project: $("worker-project"), mode: $("worker-mode"),
+  anchor: $("worker-menu-anchor"), gear: $("worker-settings"), menu: $("worker-menu"),
+  state: $("worker-state"), project: $("worker-project"), mode: $("worker-mode"),
   remove: $("worker-remove"), error: $("worker-error"),
 };
 let workerName = "";     // the open worker; "" when none
-let workerList = [];
+let wkSent = "";         // the chat id sent from this page and not yet read aloud
 let workersOn = true;    // false when the server has no Sprites token
 let workerShown = "";    // what the log shows, so a poll redraws only on change
 let workerTimer = 0;
@@ -48,28 +56,34 @@ async function loadWorkers() {
   if (res.status === 503) { workersOn = false; wk.head.hidden = wk.list.hidden = true; return; }
   if (!res.ok) return;
   workersOn = true;
-  wk.head.hidden = wk.list.hidden = false;
+  wk.head.hidden = false;
   workerList = (await res.json()).sort((a, b) => a.slot - b.slot);
   renderWorkerList();
+  renderProjectList();
 }
 
+// renderWorkerList is the Workers list: only the workers with no project
+// (or one since deleted). The others are under their project.
 function renderWorkerList() {
   wk.list.replaceChildren();
   wk.add.hidden = workerList.length >= 2;
-  if (!workerList.length) {
-    wk.list.append(make("div", "conv-empty", "No workers yet. Add one with +."));
-    return;
-  }
-  for (const w of workerList) {
-    const row = make("div", "conv worker-item" + (w.name === workerName ? " active" : ""));
-    const a = make("a");
-    a.href = "#/w/" + w.name;
-    a.title = `Worker ${w.slot}: ${wState(w)}`;
-    a.append(make("span", "wdot " + wClass(w)), make("span", "wname", "Worker " + w.slot), make("span", "wsub", wState(w)));
-    a.addEventListener("click", (e) => { e.preventDefault(); openWorker(w.name); });
-    row.append(a);
-    wk.list.append(row);
-  }
+  const loose = workerList.filter((w) => !projectList.some((p) => p.id === w.project));
+  if (!workerList.length) wk.list.append(make("div", "conv-empty", "No workers yet. Add one with +."));
+  else if (!loose.length) wk.list.append(make("div", "conv-empty", "Every worker is on a project."));
+  for (const w of loose) wk.list.append(workerRow(w, false));
+}
+
+// workerRow is one worker in the sidebar; nested under a project it is
+// indented and its state reads without the project's name.
+function workerRow(w, nested) {
+  const row = make("div", "conv worker-item" + (nested ? " sub" : "") + (w.name === workerName ? " active" : ""));
+  const a = make("a");
+  a.href = "#/w/" + w.name;
+  a.title = `Worker ${w.slot}: ${wState(w)}`;
+  a.append(make("span", "wdot " + wClass(w)), make("span", "wname", "Worker " + w.slot), make("span", "wsub", w.chat ? "answering you" : wState(w)));
+  a.addEventListener("click", (e) => { e.preventDefault(); openWorker(w.name); });
+  row.append(a);
+  return row;
 }
 
 wk.add.addEventListener("click", async () => {
@@ -95,6 +109,7 @@ async function openWorker(name) {
   if (!same) {
     leaveProject();
     wkChosen = "";
+    wkSent = "";
     stopReply();
     convId = "";
     renderList();
@@ -107,9 +122,12 @@ async function openWorker(name) {
   history.replaceState(null, "", "#/w/" + name);
   showView();
   renderWorkerList();
+  renderProjectList();
   const w = workerList.find((x) => x.name === name);
   el.title.textContent = w ? "Worker " + w.slot : "Worker";
   document.title = el.title.textContent + " · Sprite Agent";
+  renderPlaceholder();
+  if (matchMedia("(min-width: 821px)").matches) el.input.focus();
   await refreshWorker();
   pollWorker();
 }
@@ -121,9 +139,22 @@ function leaveWorker() {
   workerName = "";
   workerShown = "";
   wkChosen = "";
-  wk.bar.hidden = true;
+  wkSent = "";
+  toggleWorkerMenu(false);
+  wk.anchor.hidden = wk.state.hidden = true;
   renderWorkerList();
+  renderProjectList();
 }
+
+function toggleWorkerMenu(open) {
+  const on = open ?? wk.menu.hidden;
+  wk.menu.hidden = !on;
+  wk.gear.setAttribute("aria-expanded", String(on));
+}
+wk.gear.addEventListener("click", (e) => { e.stopPropagation(); toggleSettings(false); toggleWorkerMenu(); });
+wk.menu.addEventListener("click", (e) => e.stopPropagation());
+document.addEventListener("click", () => toggleWorkerMenu(false));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") toggleWorkerMenu(false); });
 
 async function refreshWorker() {
   const name = workerName;
@@ -149,8 +180,9 @@ function renderWorker(pg) {
   const w = pg.worker;
   el.title.textContent = "Worker " + w.slot;
   document.title = el.title.textContent + " · Sprite Agent";
-  wk.state.replaceChildren(make("span", "wdot " + wClass(w)), make("span", "", wState(w)));
-  wk.state.title = w.error || "";
+  renderPlaceholder();
+  wk.state.replaceChildren(make("span", "wdot " + wClass(w)), make("span", "", w.chat ? "answering you" : wState(w)));
+  wk.state.title = w.error || wState(w);
   if (w.error) wk.state.append(make("span", "werr", w.error));
 
   // The project choice and the mode. A worker works one project at a time.
@@ -170,23 +202,100 @@ function renderWorker(pg) {
   wk.mode.disabled ||= !wk.project.value;
 
   // The log, redrawn only when it changed.
-  const key = pg.log.length + "|" + (pg.log.at(-1)?.at || "");
+  const key = [pg.log.length, pg.log.at(-1)?.at || "", w.chat || "", w.ticket || "", w.state].join("|");
   if (key === workerShown) return;
   const stick = !workerShown || nearBottom();
   el.log.textContent = "";
-  if (!pg.log.length) {
+  if (!pg.log.length && !w.chat) {
     const m = addMessage("event", "");
     m.textEl.textContent = w.state === "ready"
-      ? "Nothing yet. Choose a project and a mode above, and this worker takes the project's next ready ticket. Its work shows here as it happens."
+      ? "Nothing yet. Message this worker below, by typing or by voice: it answers from its own checkout of the repository. Or give it a project and turn on tickets with the gear above, and its work shows here as it happens."
       : "Starting this worker's Sprite. It takes about a minute.";
   }
-  let tools = null;
+  let tools = null, last = null;
   for (const l of pg.log) {
     if (l.kind !== "tool") tools = null;
-    addWorkerLine(l, () => tools || (tools = addTools()));
+    const m = addWorkerLine(l, () => tools || (tools = addTools()));
+    if (m && l.kind === "text") last = m;
+    if (l.kind === "replied" && last) { addActions(last); last = null; }
+    if (l.kind !== "text" && l.kind !== "tool" && l.kind !== "replied") last = null;
+  }
+  // A message waiting for its answer: queued behind a ticket, or being
+  // worked on now.
+  if (w.chat) {
+    const m = addMessage("bot", "");
+    m.body.insertBefore($("tpl-thinking").content.firstElementChild.cloneNode(true), m.textEl);
+    if (w.ticket) {
+      m.msg.classList.add("wpending");
+      m.textEl.textContent = `Queued: it will answer after ${w.ticket}.`;
+    }
   }
   workerShown = key;
   if (stick) scrollDown(true);
+  speakReply(pg);
+}
+
+// speakReply reads aloud the answer to the message sent from this page,
+// once, when its replied line lands.
+function speakReply(pg) {
+  if (!wkSent) return;
+  const id = wkSent;
+  const lines = pg.log.filter((l) => l.chat === id);
+  const end = lines.find((l) => l.kind === "replied" || l.kind === "error");
+  if (!end) return;
+  wkSent = "";
+  const text = lines.filter((l) => l.kind === "text").map((l) => l.text).join("\n");
+  if (end.kind === "replied" && text && !agentMuted) readAloud(text);
+  else idleStatus();
+}
+
+// workerSay sends a typed message (from the composer).
+async function workerSay(text, user) {
+  const name = workerName;
+  if (!name) return;
+  user ||= addMessage("user", text);
+  scrollDown(true);
+  try {
+    const r = await post(`/api/workers/${encodeURIComponent(name)}/chat`, { text });
+    if (workerName !== name) return;
+    wkSent = r.chat;
+  } catch (e) {
+    if (workerName !== name) return;
+    user.msg.remove();
+    addError(/limit/.test(e.message) ? "Daily limit reached. Come back tomorrow." : "Couldn't send that: " + e.message);
+    return;
+  }
+  setStatus("thinking", "Worker is working");
+  await loadWorkers();
+  workerShown = "";
+  await refreshWorker();
+  pollWorker();
+}
+
+// workerVoice is a spoken one: transcribed alone, then sent as text.
+async function workerVoice(wav) {
+  const name = workerName;
+  if (wkSent) return; // one message at a time, as with the Leader
+  ensureAudio();
+  silence();
+  const user = addMessage("user", "…");
+  addMeta(user, "mic", "Spoken");
+  scrollDown(true);
+  setStatus("thinking", "Transcribing");
+  let text = "";
+  try {
+    const res = await api("/api/turn?transcribe=1", { method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav });
+    if (!res.ok) throw new Error((await res.text()).trim() || "server " + res.status);
+    text = (await res.json()).text || "";
+  } catch (e) {
+    user.msg.remove();
+    addError("Couldn't transcribe that: " + e.message);
+    idleStatus();
+    return;
+  }
+  if (!text || workerName !== name) { user.msg.remove(); idleStatus(); return; }
+  user.textEl.textContent = text;
+  workerSay(text, user);
 }
 
 // addTools starts a block of the commands and file edits in a row, shown
@@ -215,12 +324,18 @@ function addWorkerLine(l, tools) {
       m.body.prepend(make("span", "from", "Your answer · " + l.ticket));
       break;
     }
+    case "say":
+      return addMessage("user", l.text);
+    case "replied":
+      break; // renderWorker puts the read-aloud button on the reply
     case "started":
       break; // the ticket above says it
     case "text": {
       const m = addMessage("bot", "");
-      m.textEl.replaceWith(richText(l.text));
-      break;
+      const t = richText(l.text);
+      m.textEl.replaceWith(t);
+      m.textEl = t;
+      return m;
     }
     case "tool": {
       const t = tools();
@@ -253,7 +368,7 @@ function addWorkerLine(l, tools) {
       break;
     }
     case "error":
-      addMessage("error", `${l.ticket}: ${l.text}`);
+      addMessage("error", l.chat ? "Couldn't answer: " + l.text : `${l.ticket}: ${l.text}`);
       break;
   }
 }
@@ -293,7 +408,7 @@ function pollWorker() {
       await refreshWorker();
     }
     pollWorker();
-  }, 3000);
+  }, wkSent || workerList.find((w) => w.name === workerName)?.chat ? 1000 : 3000);
 }
 
 // The sidebar's dots, checked every 10 s while no worker page is open (an

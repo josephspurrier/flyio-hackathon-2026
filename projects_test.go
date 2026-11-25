@@ -131,6 +131,43 @@ func TestWorkersEndToEnd(t *testing.T) {
 		t.Fatalf("another user's worker: %v", err)
 	}
 
+	// A chat with the worker while it is off: its service starts for the
+	// reply, the reply lands in its history, and the service stops again.
+	cid, err := d.chat(owner, w.Name, "what is in the repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); d.list(owner)[0].Chat != "" && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	pg, _ = d.page(owner, w.Name)
+	var chat []string
+	for _, l := range pg.Log {
+		if l.Chat == cid {
+			chat = append(chat, l.Kind)
+		}
+	}
+	if got := strings.Join(chat, " "); got != "say tool text replied" {
+		t.Fatalf("chat history: %q", got)
+	}
+	ls := d.api.(*localSprites)
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		ls.mu.Lock()
+		on := ls.run[w.Name] != nil
+		ls.mu.Unlock()
+		if !on {
+			break
+		}
+	}
+	ls.mu.Lock()
+	if ls.run[w.Name] != nil {
+		t.Fatal("the service stayed on after the chat")
+	}
+	ls.mu.Unlock()
+	if _, err := d.chat(owner, w.Name, "  "); err == nil {
+		t.Fatal("an empty chat was sent")
+	}
+
 	// The question path, on the second worker in continuous mode.
 	ld.chat(ctx, owner, p.ID, "Please ask first")
 	w2 := d.list(owner)[1]

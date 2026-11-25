@@ -21,9 +21,10 @@ import (
 
 type wlogLine struct {
 	At      time.Time `json:"at"`
-	Kind    string    `json:"kind"` // ticket, answer, started, text, tool, question, done, error
+	Kind    string    `json:"kind"` // ticket, answer, say (the user's chat), started, text, tool, question, done, replied, error
 	Project string    `json:"project,omitempty"`
 	Ticket  string    `json:"ticket,omitempty"`
+	Chat    string    `json:"chat,omitempty"`  // a chat's lines carry its id instead of a ticket
 	Title   string    `json:"title,omitempty"` // for ticket
 	Text    string    `json:"text"`
 	Commit  string    `json:"commit,omitempty"`

@@ -21,7 +21,8 @@ without one. The page is the only client.
 | `POST /api/projects/{id}/decisions/{did}` | `{"text"}`: the user's answer in a decision's thread; the Leader then resolves it or asks a follow-up. |
 | `POST /api/projects/{id}/tickets/{tid}` | `{"status"}`: move a ticket no worker is on (not to `in_progress` or `review`). |
 | `GET /api/workers`, `POST /api/workers` | The user's workers; add one (at most 2), which creates its Sprite in the background. 503 when workers are not set up. |
-| `GET /api/workers/{name}` | `{"worker", "log"}`: the worker and its newest 400 history entries (`kind` ticket, answer, started, text, tool, question, done, error; `project`, `ticket`, `title`, `text`, `commit` as a link when the repo's web address is known). 404 for a worker that is not the user's. |
+| `GET /api/workers/{name}` | `{"worker", "log"}`: the worker and its newest 400 history entries (`kind` ticket, answer, say (your chat message), started, text, tool, question, done, replied, error; `project`, `ticket` or `chat` (a chat's lines carry its id), `title`, `text`, `commit` as a link when the repo's web address is known). The worker has `chat` set while a message waits for its answer. 404 for a worker that is not the user's. |
+| `POST /api/workers/{name}/chat` | `{"text"}`: a message to the worker, answered on its Sprite from its checkout (after the ticket it is on, if any). Returns `{"chat": id}` at once; the answer arrives in the worker's log as `text`/`tool` lines and a `replied` line with that id. 400 when empty or the worker is still starting, 404 for a worker that is not the user's, 429 past the daily limit. A second message while one waits is queued behind it. |
 | `POST /api/workers/{name}`, `DELETE ...` | `{"mode":"off"\|"single"\|"continuous","project"}`; remove a worker and its Sprite (a ticket it holds goes back to ready). |
 | `GET /api/mirror` | Backup state: `on`, `synced` (last time nothing was waiting), `pending`, `failing`. |
 

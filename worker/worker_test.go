@@ -47,7 +47,7 @@ func events(t *testing.T, dir string, want int) []Event {
 			for sc.Scan() {
 				var e Event
 				json.Unmarshal(sc.Bytes(), &e)
-				if e.Kind == "done" || e.Kind == "question" || e.Kind == "error" {
+				if e.Kind == "done" || e.Kind == "question" || e.Kind == "replied" || e.Kind == "error" {
 					out = append(out, e)
 				}
 			}
@@ -103,6 +103,50 @@ func TestWorkerTicketQuestionAnswer(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "state", "T-2.json")); !os.IsNotExist(err) {
 		t.Fatal("paused state left behind")
+	}
+}
+
+// A chat runs tools in the clone, answers with its own id on every event,
+// and is remembered for the next one.
+func TestWorkerChat(t *testing.T) {
+	bare, dir := bareRepo(t), t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		Run(ctx, Config{Dir: dir, RepoURL: bare, Fake: true, Out: io.Discard, Poll: 20 * time.Millisecond})
+		close(done)
+	}()
+	defer func() { cancel(); <-done }()
+	time.Sleep(50 * time.Millisecond) // the inbox is made at start
+
+	put(t, dir, "1-c.json", Message{Kind: "chat", Chat: "c-1", Text: "what is in the repo", Project: "Demo", Folder: "demo"})
+	if ev := events(t, dir, 1); len(ev) != 1 || ev[0].Kind != "replied" || ev[0].Chat != "c-1" {
+		t.Fatalf("first chat: %+v", ev)
+	}
+	put(t, dir, "2-c.json", Message{Kind: "chat", Chat: "c-2", Text: "thanks"})
+	put(t, dir, "3-c.json", Message{Kind: "chat", Chat: "nope", Text: "bad id"})
+	if ev := events(t, dir, 3); len(ev) != 3 || ev[1].Chat != "c-2" || ev[2].Kind != "error" {
+		t.Fatalf("second chat: %+v", ev)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "outbox", "events.jsonl"))
+	var tool, reply bool
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var e Event
+		json.Unmarshal([]byte(l), &e)
+		if e.Chat == "c-1" && e.Kind == "tool" && e.Text == "$ ls" {
+			tool = true
+		}
+		if e.Chat == "c-1" && e.Kind == "text" && strings.Contains(e.Text, "You said: what is in the repo.") {
+			reply = true
+		}
+	}
+	if !tool || !reply {
+		t.Fatalf("events: %s", b)
+	}
+	var st chatState
+	sb, _ := os.ReadFile(filepath.Join(dir, "state", "chat.json"))
+	if json.Unmarshal(sb, &st); len(st.Turns) != 2 {
+		t.Fatalf("remembered %d turns", len(st.Turns))
 	}
 }
 

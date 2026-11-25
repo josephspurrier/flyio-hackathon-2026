@@ -22,6 +22,7 @@
 <!-- Icons, drawn once and used by reference. -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
@@ -48,17 +49,19 @@
     <span class="logo" aria-hidden="true"><svg><use href="#i-wave"/></svg></span>
     <span class="brand-name">Sprite Agent</span>
   </div>
-  <button id="new-chat" class="new-chat"><svg><use href="#i-plus"/></svg>New conversation</button>
+  <button id="new-chat" class="new-chat"><svg><use href="#i-plus"/></svg>New chat</button>
   <button id="open-memory" class="side-link"><svg><use href="#i-memory"/></svg>Memory<span id="memory-count" class="count"></span></button>
+  <!-- Three levels: chats, projects (each with its workers under it), and
+       the workers no project has. Each heading folds its list (app.js). -->
   <div class="side-scroll">
-    <div class="side-head"><span>Projects</span><span id="projects-count" class="count alert"></span>
+    <div class="side-head"><button type="button" class="side-fold" data-fold="chats" aria-expanded="true" aria-controls="conversations"><svg><use href="#i-chevron"/></svg>Chats</button></div>
+    <nav id="conversations" class="conversations" aria-label="Chats"></nav>
+    <div class="side-head"><button type="button" class="side-fold" data-fold="projects" aria-expanded="true" aria-controls="projects-list"><svg><use href="#i-chevron"/></svg>Projects</button><span id="projects-count" class="count alert"></span>
       <button id="new-project" class="icon-btn" title="New project" aria-label="New project"><svg><use href="#i-plus"/></svg></button></div>
     <nav id="projects-list" class="projects-list" aria-label="Projects"></nav>
-    <div id="workers-head" class="side-head"><span>Workers</span>
+    <div id="workers-head" class="side-head"><button type="button" class="side-fold" data-fold="workers" aria-expanded="true" aria-controls="workers-list"><svg><use href="#i-chevron"/></svg>Workers</button>
       <button id="new-worker" class="icon-btn" title="Add a worker (starts a Sprite, about a minute)" aria-label="Add a worker"><svg><use href="#i-plus"/></svg></button></div>
-    <nav id="workers-list" class="workers-list" aria-label="Workers"></nav>
-    <div class="side-head"><span>Conversations</span></div>
-    <nav id="conversations" class="conversations"></nav>
+    <nav id="workers-list" class="workers-list" aria-label="Workers without a project"></nav>
   </div>
   <div class="account">
     <span class="avatar" id="avatar" aria-hidden="true"></span>
@@ -81,21 +84,31 @@
       <a href="#" data-view="decisions">Decisions<span class="count alert"></span></a>
     </nav>
     <button type="button" class="icon-btn" id="project-delete" title="Delete this project" aria-label="Delete this project" hidden><svg><use href="#i-trash"/></svg></button>
+    <span id="worker-state" class="wstate" hidden></span>
+    <div id="worker-menu-anchor" class="menu-anchor" hidden>
+      <button type="button" id="worker-settings" class="icon-btn" title="Worker settings" aria-label="Worker settings" aria-haspopup="true" aria-expanded="false"><svg><use href="#i-settings"/></svg></button>
+      <div id="worker-menu" class="popover down" hidden>
+        <div class="field">
+          <label for="worker-project"><strong>Project</strong></label>
+          <select id="worker-project"></select>
+          <small>The project it takes ready tickets from, and where its chats look.</small>
+        </div>
+        <div class="field">
+          <label for="worker-mode"><strong>Tickets</strong></label>
+          <select id="worker-mode">
+            <option value="off">Off (chat only)</option>
+            <option value="single">One ticket, then off</option>
+            <option value="continuous">Keep taking tickets</option>
+          </select>
+        </div>
+        <p id="worker-error" class="page-error" hidden></p>
+        <button type="button" class="btn danger wremove" id="worker-remove"><svg><use href="#i-trash"/></svg>Remove this worker</button>
+      </div>
+    </div>
     <div id="status" class="status" hidden><span class="dot"></span><span id="status-text"></span></div>
   </header>
 
   <main id="scroll" class="scroll">
-    <div id="worker-bar" class="wbar" hidden>
-      <span id="worker-state" class="wbar-state"></span>
-      <select id="worker-project" aria-label="Project this worker takes tickets from"></select>
-      <select id="worker-mode" aria-label="Mode">
-        <option value="off">Off</option>
-        <option value="single">One ticket, then off</option>
-        <option value="continuous">Keep taking tickets</option>
-      </select>
-      <button type="button" class="icon-btn" id="worker-remove" title="Remove this worker (deletes its Sprite)" aria-label="Remove this worker"><svg><use href="#i-trash"/></svg></button>
-      <p id="worker-error" class="page-error" hidden></p>
-    </div>
     <div id="empty" class="empty">
       <span class="logo big" aria-hidden="true"><svg><use href="#i-wave"/></svg></span>
       <h2>How can I help?</h2>

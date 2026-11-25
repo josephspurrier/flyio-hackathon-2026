@@ -8,6 +8,17 @@ Each item names its first concrete step.
 
 ## Workers, Leader and projects ([ADR 0010](../decisions/0010-workers-leader-projects.md))
 
+- [ ] **Stream a worker's chat reply.** Today the page polls the worker
+  every second and shows the answer once its lines land in the outbox
+  (2 s hub poll). Read `services/worker/logs` or a streamed outbox while a
+  chat waits and push `text` lines to the page as they come; measure the
+  time to first reply text before and after with a FAKE worker that
+  sleeps between events.
+- [ ] **Answer a chat between a ticket's rounds.** A chat sent during a
+  ticket waits for the whole ticket. The worker could check its inbox for
+  `chat` messages between model rounds and answer them from a second,
+  read-only tool set; try it in `worker.go`'s ticket loop with a test that
+  sends a chat mid-ticket in `TestWorkerChat`.
 - [ ] **Network policy:** a worker's outbound traffic limited to GitHub and
   the gateway. First step: read the Sprites API's network policy route and
   try it on a throwaway `worker-test`.

@@ -316,10 +316,25 @@ function renderList() {
     el.list.appendChild(make("div", "conv-empty", "No conversations yet."));
     return;
   }
-  let last = "";
+  let last = "", shut = false;
   for (const c of conversations) {
     const g = group(c.updated);
-    if (g !== last) { el.list.appendChild(make("div", "group", g)); last = g; }
+    if (g !== last) {
+      // Each day group folds on a click; the open conversation's never hides.
+      shut = folded("group:" + g);
+      const h = make("div", "group" + (shut ? " shut" : ""));
+      h.append(icon("chevron"), g);
+      h.setAttribute("role", "button");
+      h.tabIndex = 0;
+      h.setAttribute("aria-expanded", String(!shut));
+      const k = "group:" + g;
+      const flip = () => { setFolded(k, !folded(k)); renderList(); };
+      h.addEventListener("click", flip);
+      h.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
+      el.list.appendChild(h);
+      last = g;
+    }
+    if (shut && c.id !== convId) continue;
     const row = make("div", "conv" + (c.id === convId ? " active" : ""));
     const a = make("a", "", c.title);
     a.href = "#/c/" + c.id;
@@ -334,6 +349,23 @@ function renderList() {
     el.list.appendChild(row);
   }
 }
+
+// folded and setFolded remember which sidebar lists are folded (a heading,
+// a day group, a project's workers), per browser.
+function folded(key) { return localStorage.getItem("fold:" + key) === "1"; }
+function setFolded(key, on) { if (on) localStorage.setItem("fold:" + key, "1"); else localStorage.removeItem("fold:" + key); }
+
+function renderFolds() {
+  for (const b of document.querySelectorAll(".side-fold")) {
+    const shut = folded(b.dataset.fold);
+    b.setAttribute("aria-expanded", String(!shut));
+    $(b.getAttribute("aria-controls")).classList.toggle("folded", shut);
+  }
+}
+for (const b of document.querySelectorAll(".side-fold")) {
+  b.addEventListener("click", () => { setFolded(b.dataset.fold, !folded(b.dataset.fold)); renderFolds(); });
+}
+renderFolds();
 
 async function loadList() {
   try {
@@ -548,6 +580,7 @@ function submitText() {
   el.input.value = "";
   autosize();
   if (projectId) { updateSend(); projectSay(text); return; }
+  if (view === "worker") { updateSend(); workerSay(text); return; }
   sendTurn(text, "text/plain; charset=utf-8", text);
 }
 
@@ -612,6 +645,8 @@ async function startVoice() {
         if ((speaking() || inflight) && !el.interrupt.checked) return;
         // In a project, speech goes to its Leader (projects.js).
         if (projectId) { projectVoice(vad.utils.encodeWAV(samples, 1, 16000, 1, 16)); return; }
+        // On a worker's page, to that worker (workers.js).
+        if (view === "worker") { workerVoice(vad.utils.encodeWAV(samples, 1, 16000, 1, 16)); return; }
         sendTurn(vad.utils.encodeWAV(samples, 1, 16000, 1, 16), "audio/wav");
       },
       onVADMisfire: () => idleStatus(),
@@ -671,7 +706,8 @@ function renderVoice() {
 }
 
 function renderPlaceholder() {
-  el.input.placeholder = projectId ? "Tell the Leader what to build" : convId ? "Write a message..." : "How can I help?";
+  el.input.placeholder = projectId ? "Tell the Leader what to build"
+    : view === "worker" ? "Message " + (el.title.textContent || "the worker") : convId ? "Write a message..." : "How can I help?";
 }
 
 el.voice.addEventListener("click", () => (voiceOn ? stopVoice() : startVoice()));
