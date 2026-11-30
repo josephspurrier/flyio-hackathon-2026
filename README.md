@@ -11,6 +11,12 @@ Talk or type to Sprite Agent from any desktop or phone browser. It answers out l
 
 > **Live Demo:** [https://hackathon-4cw5.sprites.app](https://hackathon-4cw5.sprites.app) (sign in with the judge credentials included in the submission, or run locally in seconds with zero API keys via `make fake`).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/board.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/board-light.png">
+  <img alt="Sprite Agent Kanban board with Leader and Worker Sprites" src="docs/screenshots/board.png">
+</picture>
+
 ---
 
 ## Hacksgiving 2026 Judging Criteria
@@ -48,6 +54,22 @@ flowchart LR
 - **Privilege isolation by Sprite boundary:** The Leader agent on the hub only has board/decision/worker-control tools (no shell, file, or network access), protecting the hub's tokens. Code execution happens exclusively inside disposable per-project Worker Sprites, scoped to a dedicated private hackathon repository ([josephspurrier/flyio-hackathon-worker-repo](https://github.com/josephspurrier/flyio-hackathon-worker-repo)) that only the worker agents have read and write access to.
 - **Built for Sprite sleep semantics:** Sprites pause ~30 s after their last HTTP request, even while background processes run. Both workers and the hub acquire 1-minute Tasks API holds refreshed only while making forward progress (`worker.Hold`), and idle browser tabs stop polling after 20 s so the hub sleeps whenever you are not actively working.
 - **Zero-latency persistence with Tigris backup:** Local JSON files keep turns off the network path (~3.2 s median to first audio on Sonnet, ~2 s on Haiku), while a concurrent background mirror syncs state to a private Tigris bucket and automatically restores it if the Sprite is rebuilt.
+
+---
+
+## Screenshots
+
+| Voice Chat, Search & Memory | Project Leader & Action Chips |
+|---|---|
+| ![Voice chat with memory chips and web search](docs/screenshots/chat.png) | ![Project Leader chat with action chips and updates](docs/screenshots/leader.png) |
+
+| Structured Decisions with Choices | Live Worker Sprite (Tools, Commits & Chat) |
+|---|---|
+| ![Decisions view with clickable choices](docs/screenshots/decisions.png) | ![Worker Sprite tool steps, commit card, and direct chat](docs/screenshots/worker.png) |
+
+| Usage, Token Breakdown & Spend Limits | Light Theme (System / Light / Dark + Accent Color) |
+|---|---|
+| ![Settings Usage tab with turns, tokens, and spend](docs/screenshots/settings-usage.png) | ![Sprite Agent Kanban board in light mode](docs/screenshots/board-light.png) |
 
 ---
 
