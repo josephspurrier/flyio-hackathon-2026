@@ -1,134 +1,91 @@
 # Sprite Agent
 
-A voice and chat assistant that runs on a [Fly.io Sprite](https://sprites.dev).
-Talk to it or type to it from any browser: it answers out loud, searches the
-web for anything current, and remembers you across conversations.
+**A personal voice assistant and autonomous multi-Sprite software team, built natively for Fly.io Sprites.**
 
-Built for Fly.io's Hacksgiving 2026 hackathon.
+[![Fly.io Hacksgiving 2026](https://img.shields.io/badge/Fly.io-Hacksgiving%202026-7c3aed?style=flat-square)](https://sprites.dev)
+[![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev)
+[![Sprites Connectors](https://img.shields.io/badge/Sprites%20Connectors-Anthropic%20%7C%20Deepgram%20%7C%20Tigris-10b981?style=flat-square)](https://sprites.dev)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-hackathon--4cw5.sprites.app-2563eb?style=flat-square)](https://hackathon-4cw5.sprites.app)
 
+Talk or type to Sprite Agent from any desktop or phone browser. It answers out loud in ~3 seconds, searches the live web, remembers facts about you across conversations, and spins up dedicated **Worker Sprites** to plan, code, test, and push entire software projects to GitHub while you direct a **Leader** agent by voice.
+
+> **Live Demo:** [https://hackathon-4cw5.sprites.app](https://hackathon-4cw5.sprites.app) (sign in with the judge credentials included in the submission, or run locally in seconds with zero API keys via `make fake`).
+
+---
+
+## Hacksgiving 2026 Judging Criteria
+
+| Criterion | How Sprite Agent Delivers |
+|---|---|
+| **Runs on a Fly.io Sprite** | Runs on a hub Sprite (`hackathon`) **and** dynamically provisions, updates, starts, stops, and destroys dedicated **Worker Sprites** per project via the Sprites API (`create`, `exec`, `fs/write`, `fs/read`, `services`). Uses the Sprites Tasks API (`/.sprite/api.sock`) with progress-gated leases so active work never freezes while idle Sprites sleep cleanly. |
+| **Uses Sprites Connectors** | Integrates **3 Sprites Connectors** (**Anthropic**, **Deepgram**, and **Tigris**) through the Sprites connector gateway. **Zero API keys** live in the repository, environment, or Sprite disk; the gateway attaches credentials on every outbound call. |
+| **Personal Agent Utility & Execution** | Combines a fast daily-driver voice/chat assistant (real-time VAD, web search, persistent memory, 41 voices, usage/cost guardrails) with a full multi-agent coding workflow (Leader + Kanban board + structured Decisions + live-streamed Worker Sprites pushing commits to GitHub). |
+| **Measured Engineering & Polish** | Built from scratch during Hacksgiving week with **11 Architecture Decision Records** ([knowledgebase/decisions](knowledgebase/decisions/README.md)), live Sprite A/B benchmarks, `go test -race`, headless Chrome smoke tests (`make smoke`), zero-key demo mode (`make fake`), and strict security hardening. |
+
+### Why Multi-Sprite + Connector Gateway Matters
+
+```mermaid
+flowchart LR
+    User["Browser (Mic + Silero VAD + UI)"] -->|"NDJSON over HTTPS"| Hub["Hub Sprite (Go Server + Leader Agent)"]
+
+    subgraph Connectors["Sprites Connector Gateway (Zero Keys on Sprite)"]
+        DG["Deepgram Connector (Nova-3 STT + Aura-2 TTS)"]
+        ANT["Anthropic Connector (Claude + Web Search)"]
+        TIG["Tigris Connector (Private Backup Bucket)"]
+    end
+
+    Hub --> DG
+    Hub --> ANT
+    Hub -.->|"Async Mirror & Auto-Restore"| TIG
+    Hub -->|"Sprites API (Inbox/Outbox + Lifecycle)"| W1["Worker Sprite 1 (Isolated Repo + Tools)"]
+    Hub -->|"Sprites API (Inbox/Outbox + Lifecycle)"| W2["Worker Sprite 2 (Isolated Repo + Tools)"]
+    W1 --> ANT
+    W2 --> ANT
+    W1 -->|"git push"| GH["GitHub Repository"]
+    W2 -->|"git push"| GH
 ```
-browser mic -> Silero VAD (in the page) -> WAV -> Go server on a Sprite
-  -> Deepgram speech-to-text -> Claude Sonnet 5.5 (streamed, web search, memory tools)
-  -> sentence cutter -> Deepgram text-to-speech per sentence, in parallel -> page plays in order
-                                    |
-                     conversations and memory on disk, mirrored to Tigris
-```
+
+- **Privilege isolation by Sprite boundary:** The Leader agent on the hub only has board/decision/worker-control tools (no shell, file, or network access), protecting the hub's tokens. Code execution happens exclusively inside disposable per-project Worker Sprites.
+- **Built for Sprite sleep semantics:** Sprites pause ~30 s after their last HTTP request, even while background processes run. Both workers and the hub acquire 1-minute Tasks API holds refreshed only while making forward progress (`worker.Hold`), and idle browser tabs stop polling after 20 s so the hub sleeps whenever you are not actively working.
+- **Zero-latency persistence with Tigris backup:** Local JSON files keep turns off the network path (~3.2 s median to first audio on Sonnet, ~2 s on Haiku), while a concurrent background mirror syncs state to a private Tigris bucket and automatically restores it if the Sprite is rebuilt.
+
+---
 
 ## Features
 
-- **Voice or text.** Tap the microphone and talk; a pause ends your turn. The reply
-  streams in as text and is spoken sentence by sentence, starting about 2 to
-  4 seconds after you stop.
-- **Web search.** Current questions ("what's the weather in Denver?") are
-  searched with Anthropic's web search; it says "Let me check." first so the
-  wait is not silent.
-- **Memory.** Tell it about yourself and it saves a short fact, shown as a
-  "Remembered" chip. Every conversation after that knows it. The Memory
-  page (in the sidebar) lists, adds and deletes facts.
-- **Settings.** Click your name at the bottom of the sidebar: your display
-  name and time zone, System, Light or Dark and an accent color, the voice
-  and its speed, the model (Haiku, Sonnet or Opus) and effort for
-  conversations, the four system prompts (conversations, the Leader, a
-  worker on a ticket, a worker chat), each editable and resettable to the
-  built-in one, and Usage: turns, tokens and estimated spend today and for
-  the last 7 days, with your own daily turn and dollar limits.
-- **A model per chat, Leader or worker.** The chip under the chat box
-  picks the model and effort for just this conversation (its default is
-  Settings, Model), this project's Leader or this worker (their default is
-  the hub's `MODEL` and `EFFORT`). A new chat sends its pick with its
-  first message.
-- **Saved conversations** in a sidebar (a menu on phones), titled by their
-  first message.
-- **Backup.** Conversations and memory are copied to a private Tigris bucket
-  in the background; a rebuilt Sprite restores them at start. Settings shows
-  when the last copy finished.
-- **Controls.** Mute your mic or the agent, stop a reply (or press Esc), have
-  any reply read aloud, interrupt by speaking ("Let me talk over it", for
-  headphones), and (in Settings) pick any of Deepgram's 41 English voices
-  and a speed.
-- **Projects that build software.** Start a project from the sidebar,
-  tell its Leader (Claude) what you want, typed or spoken, and it splits
-  the work into tickets and answers out loud, assigning each to a worker.
-  The Board (filter by worker, open a ticket in a side panel to read it,
-  assign or unassign it) and Decisions are full pages beside the Leader's
-  chat, each with a search that filters as you type. Add up to two
-  workers with the + on a project in the sidebar, each its own Sprite that
-  stays on that project (deleting the project removes them), set them to take one ticket or keep going,
-  and they write the code and push it to a GitHub repo. The sidebar has
-  two levels: chats, and projects with their workers under them. Each worker's page is a chat: its tickets, what
-  it said, the commands it ran, its questions and your answers, the
-  commit, and anything you type or say to it, which it answers from its
-  own checkout (after the ticket it is on) and reads aloud. It commits and
-  pushes from a chat only when you ask. A worker that needs you asks
-  a decision (the badge counts them); the Leader reviews finished work and
-  approves it or sends it back. A project's views are Leader, Board and
-  Decisions, and the browser's Back and Forward move between them.
-- **Priority by drag and drop.** Drag a card on the board to reorder it or
-  move it to another column (touch: hold, then drag; keyboard: Alt+Up and
-  Alt+Down). The card lifts, its old place stays as a faded outline, a
-  slot opens where it will land and the other cards slide aside. Columns
-  it cannot go to dim. The order is the priority: a worker takes its
-  ready tickets top first. The Leader reorders too (`prioritize`).
-- **A worker you can watch and stop.** Its page shows each ticket as an
-  "Assigned" card, each step with its tool (Bash, Read, Write, Edit,
-  Grep, Glob, Git push), a step still going as "Running…", and under the
-  work a Working line with the time and the tokens spent, the way Claude
-  Code shows it. Stop ends the run at once, the running command included;
-  a stopped ticket goes to blocked and the worker turns off. A worker that
-  does not answer a Stop within 45 s is restarted. Done cards show the
-  tokens the run spent.
-- **One conversation per worker.** A stopped ticket keeps its whole run
-  and its changes: say "continue" (or anything else) on the worker's page
-  and it carries on from the step it was on, or set it ready on the board.
-  Every ticket run also leaves a note in the worker's chat memory, so a
-  chat afterwards knows what each ticket did.
-- **A declined reply says so.** When the model declines to answer
-  (`stop_reason: refusal`) in a chat, a Leader turn or a worker, the page
-  shows the reason instead of an empty reply, and the turn is not saved,
-  so the next message is not sent with whatever caused it.
-- **Workers stay awake while they work.** A Sprite pauses about 30 s
-  after its last activity, and running commands and model calls do not
-  count. Each run holds its worker Sprite up with the Sprites Tasks API,
-  and the hub holds its own Sprite up while any worker is busy. The hold
-  is a 1 minute task refreshed only while the run makes progress, so an
-  idle, crashed or hung worker goes back to sleep within minutes.
-- **An open page lets the hub sleep.** Every request to the hub keeps it
-  awake, so the page polls only while a worker is busy or setting up, or
-  for 20 s after you do something. An idle tab sends nothing, and catches
-  up when you show it again.
-- **The Leader offers to start workers.** When tickets are ready and no
-  worker is on, the Leader ends its reply with "Shall I start worker 1?"
-  (or asks you to add one); say yes and it turns the worker on
-  (`start_worker`). A worker added from an open project joins it, off,
-  and the Leader is told when it is ready.
-- **Decisions with choices.** A question from the Leader or a worker
-  comes with its options as buttons (A, B, ...): one click answers. Other
-  takes a written answer, and "Chat with the Leader about this" opens the
-  project's chat with a message naming the decision, so you can talk it
-  over; the Leader resolves it once you agree.
-- **Editable project name and description.** The pencil beside a
-  project's views edits both; a new name is an Update for the Leader. For a
-  new description the Leader gets an Update in its chat and each worker on the
-  project a line on its page, and both work from the new one (no reply
-  is asked for).
-- **Markdown everywhere.** Replies in conversations, from the Leader and
-  workers, and in decisions show lists, bold, code blocks, headings,
-  quotes and links (`richText` in `web/projects.js`, built as page
-  elements, never as HTML from the model's text). A reply streams as
-  plain text and becomes Markdown when it is whole.
-- **Slash commands.** Type `/` in the message box for the list (the top
-  match is highlighted; Enter or Tab fills it in, Enter again runs it).
-  `/help` lists them.
-  `/clear` empties the screen and starts a fresh context: a new
-  conversation, a new session with a project's Leader, or a worker that
-  forgets its chat. The old Leader and worker sessions are kept on the
-  server.
-- **No keys on the server.** Anthropic, Deepgram and Tigris are reached
-  through the Sprites connector gateway, which attaches the keys.
+### Voice & Chat Assistant
+- **Natural voice and text turns:** Browser-side Silero VAD (ONNX Runtime Web) detects speech pauses and uploads WAV audio over a single streaming NDJSON request per turn (`POST /api/turn`).
+- **Low-latency speech pipeline:** A custom sentence, clause, and phrase cutter (`sentences.go`) speaks the opening phrase early and synthesizes remaining sentences in parallel while playing them in strict order.
+- **Full audio controls:** Mute your mic or the agent, stop a reply (button or `Esc`), interrupt by speaking ("Let me talk over it" for headphones), read any message aloud on demand (`POST /api/speak`), and view per-reply latency timings (`stt`, `llm_first_text`, `first_audio`, `total`).
+- **41 Deepgram Aura-2 voices + speed:** Choose from 41 English voices with accent/style descriptions, live audio previews, and speaking speeds from `0.7x` to `1.5x`.
+- **Live web search without dead air:** Timezone-aware Anthropic web search answers current questions (weather, news, releases) and speaks a short filler ("Let me check.") immediately before searching, paired with a live searching indicator.
+- **Persistent cross-conversation memory:** Claude saves and forgets facts via client tools (`remember` / `forget`), shown inline as chips and injected after the prompt cache breakpoint for zero recall latency. Manage all facts on the dedicated **Memory** page.
+- **Saved chats, safe Markdown, and clear refusals:** Collapsible sidebar (drawer on mobile) with auto-titled conversations, DOM-built Markdown everywhere (never `innerHTML`), and clear refusal messaging (`stop_reason: refusal`) that avoids saving failed turns.
 
-## Quick start (no keys)
+### Autonomous Multi-Sprite Software Projects
+- **Voice-driven Project Leader:** Create a project from the sidebar, explain what you want built (spoken or typed), and the persistent **Leader** agent breaks it into small tickets, assigns and prioritizes them, offers to start idle workers, discusses decisions, and reviews finished commits (approving or sending them back with review notes).
+- **Dedicated Worker Sprites:** Add up to 2 Worker Sprites per project (`+` in the sidebar). Each runs as its own Sprite service with an isolated git checkout, inbox/outbox JSONL protocol, and credential helper, writing code and pushing commits straight to GitHub. Switch workers between **Chat only**, **One ticket**, or **Keep taking tickets**.
+- **Kanban Board with drag-and-drop priority:** Full-page Board beside the Leader's chat with live search, worker filters, ticket detail side panel, and drag-and-drop reordering/column moves (mouse, touch hold-and-drag, or keyboard `Alt+Up`/`Alt+Down`). Board order directly sets worker priority.
+- **Decisions with one-click choices:** When the Leader or a worker needs a product decision, it opens a thread with clickable choice buttons (`A`, `B`, ...), a freeform "Other" option, unread badge counts, live search, and a **"Chat with the Leader about this"** button to talk it over before resolving.
+- **Live worker inspection, Stop/Resume, and direct chat:** Watch each worker's Assigned ticket card stream tool calls (`Bash`, `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Git push`), running state, elapsed time, and token spend. **Stop** kills the running command immediately (auto-restarting if stuck for >45 s) while preserving checkout changes and conversation state so you can resume from the exact step. Chat directly with a worker by voice or text about its live checkout.
+- **Editable project brief & browser navigation:** Edit a project's name or description inline (updates propagate automatically to the Leader and workers), with browser Back/Forward history across Leader, Board, and Decisions views.
 
-Requires Go 1.26.
+### Customization, Guardrails & Productivity
+- **6-tab Settings page:**
+  - **Profile:** Display name and IANA time zone.
+  - **Appearance:** System, Light, or Dark theme plus custom hex accent color (persisted to the login screen too).
+  - **Voice:** Default Aura-2 voice with preview and speaking rate.
+  - **Model:** Default Claude model (Haiku 5.5, Sonnet 5.5, Opus 5.5) and effort (`low`, `medium`, `high`), plus per-chat, per-Leader, and per-worker override chips right under the composer.
+  - **Prompts:** Inspect, edit, and reset all 4 system prompts (Chat, Leader, Worker Ticket, Worker Chat).
+  - **Usage:** 7-day breakdown of turns, tokens (input, output, cache read/write, web searches) by source and model, estimated USD spend, daily turn and dollar limits, and live Tigris backup status.
+- **Slash commands:** Type `/` in the message box for an autocomplete menu supporting `/help` and `/clear` (starts a fresh chat, Leader session, or worker context while keeping prior sessions on the server).
+- **Multi-user security:** Constant-time login checks, HMAC-SHA256 `HttpOnly`/`SameSite=Strict` cookies, per-IP brute-force rate limiting, strict security headers, isolated `0600`/`0700` per-user storage, and client-side JS error reporting (`POST /api/clienterror`).
+
+---
+
+## Quick Start (Zero API Keys)
+
+Requires Go 1.26. Fake mode swaps Deepgram, Anthropic, and Worker Sprites for local stand-ins so you can test the entire UI, voice flow, memory, web search, Leader, Kanban board, and workers offline:
 
 ```bash
 git clone https://github.com/josephspurrier/flyio-hackathon-2026
@@ -136,79 +93,81 @@ cd flyio-hackathon-2026
 make fake
 ```
 
-Open http://127.0.0.1:8080 and sign in as `judge` / `test`. Fake mode stands
-in for Deepgram and Claude: try typing "search" or "remember that I like
-tea".
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080) and sign in as `judge` / `test`. Try:
+- Typing `"search"` to watch the web search filler and indicator.
+- Typing `"remember that I like tea"` to see a memory chip saved and added to the Memory page.
+- Creating a project, adding a local worker, and asking the Leader to plan tickets (include `"ask"` in a ticket to test the Decisions flow).
 
-To use the microphone from another computer on your network, `make fake-lan`
-serves HTTPS with a self-signed certificate (accept the browser's warning
-once).
+To test the microphone from another device on your LAN (browsers require HTTPS for mic access), run `make fake-lan` for self-signed HTTPS.
 
-## Deploy to a Sprite
+---
+
+## Deploy to a Fly.io Sprite
 
 1. `sprite login`, then `sprite create hackathon --skip-console`.
-2. In the Sprites dashboard, connect Anthropic, Deepgram and (optionally)
-   Tigris.
-3. `cp sprite.mk.example sprite.mk` and fill in the connection IDs from
-   `sprite exec -s hackathon -- curl -s https://api.sprites.dev/v1/gateway/list`.
-4. Push a `users.txt` of `name:password` lines to `~/voice/` on the Sprite.
-5. `make deploy`, then `make service`, then `make logs`.
+2. In the Sprites dashboard, connect **Anthropic**, **Deepgram**, and (optionally) **Tigris**.
+3. `cp sprite.mk.example sprite.mk` and fill in connection IDs from:
+   ```bash
+   sprite exec -s hackathon -- curl -s https://api.sprites.dev/v1/gateway/list
+   ```
+4. Push a `users.txt` (`name:password` lines) to `~/voice/users.txt` on the Sprite (and optionally `~/voice/sprites.token` and `~/voice/github.token` at `0600` to enable Worker Sprites).
+5. Run `make deploy`, then `make service`, then `make logs`.
 
-The full walkthrough, including the backup bucket, is in
-[knowledgebase/setup/deploy.md](knowledgebase/setup/deploy.md).
+Full deployment, backup bucket, and worker setup instructions are in [knowledgebase/setup/deploy.md](knowledgebase/setup/deploy.md). Every environment variable is documented in [knowledgebase/setup/configuration.md](knowledgebase/setup/configuration.md).
+
+---
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `make test` | `go vet` and unit tests with the race detector. |
-| `make smoke` | The page in headless Chrome against a FAKE server: fails on any script error. |
-| `make fake` | Local server with no keys, on port 8080. |
-| `make fake-lan` | The same over self-signed HTTPS on 0.0.0.0:8080. |
-| `make run` | Local server against the real APIs (`DEEPGRAM_API_KEY`, `ANTHROPIC_API_KEY`, `users.txt`). |
-| `make deploy` | Cross-compile, push to the Sprite, restart. |
-| `make service` | (Re)create the Sprite service with its settings. |
-| `make logs` | Tail the service log. |
+| `make test` | Runs `go vet ./...` and `go test -race ./...`. |
+| `make smoke` | Drives the full web UI in headless Chrome against a `FAKE=1` server; fails on any console/page error. |
+| `make fake` | Runs a local server with no keys on `0.0.0.0:8080` (`judge` / `test`). |
+| `make fake-lan` | Same as `make fake`, served over self-signed HTTPS for LAN microphone testing. |
+| `make run` | Runs locally against real APIs (`DEEPGRAM_API_KEY`, `ANTHROPIC_API_KEY`, `users.txt`). |
+| `make deploy` | Cross-compiles `voice` and `worker` for `linux/amd64`, pushes to the Sprite, and restarts the service. |
+| `make service` | Creates or updates the Sprite `web` service with gateway connector URLs and settings. |
+| `make logs` | Tails the Sprite service log. |
 
-## Configuration
+---
 
-Every setting is an environment variable. The full list, with defaults, is in
-[knowledgebase/setup/configuration.md](knowledgebase/setup/configuration.md).
+## How It Was Built (ADRs & Benchmarks)
 
-## How it was built
+Every architectural decision is recorded alongside live measurements in [knowledgebase/decisions](knowledgebase/decisions/README.md):
+- [0001](knowledgebase/decisions/0001-sprites-connector-gateway.md): Zero-key Sprites connector gateway
+- [0002](knowledgebase/decisions/0002-request-per-turn-pipeline.md): Single streaming NDJSON HTTP request per voice turn
+- [0003](knowledgebase/decisions/0003-speak-sooner.md): Early first-clause cutting and fast Aura-2 voice (~3.2 s median to first audio)
+- [0004](knowledgebase/decisions/0004-model-sonnet-low-effort.md): Sonnet 5.5 at low effort vs. Opus/Haiku latency trade-offs
+- [0005](knowledgebase/decisions/0005-anthropic-web-search.md): Web search version A/B comparison (3.3 s vs. 6.8 s)
+- [0006](knowledgebase/decisions/0006-json-files-on-disk.md): Atomic per-user JSON files on Sprite disk
+- [0007](knowledgebase/decisions/0007-memory-in-the-prompt.md): Zero-latency memory recall in the system prompt
+- [0008](knowledgebase/decisions/0008-logins-and-limits.md): Multi-user logins, HMAC cookies, and daily limits
+- [0009](knowledgebase/decisions/0009-tigris-background-mirror.md): Off-path Tigris background backup and restore
+- [0010](knowledgebase/decisions/0010-workers-leader-projects.md): Projects, Leader isolation, Worker Sprites, and Tasks API wake holds
+- [0011](knowledgebase/decisions/0011-settings-page.md): Settings, custom prompts, appearance, and search
 
-Each design choice has a short decision record with what it was measured
-against, in [knowledgebase/decisions](knowledgebase/decisions/README.md):
-why one HTTP request per turn, how the first sentence is cut to speak
-sooner, why Sonnet at low effort, which web search version and why, how
-memory costs nothing to recall, and how the backup stays off the turn's
-path. Measured on the Sprite, a turn gets to first audio in about 3.2 s at
-the median with Sonnet (about 2 s with Haiku).
+Testing and benchmark scripts: [knowledgebase/setup/testing.md](knowledgebase/setup/testing.md). API reference: [knowledgebase/setup/api.md](knowledgebase/setup/api.md). Backlog: [knowledgebase/backlog/backlog.md](knowledgebase/backlog/backlog.md).
 
-Testing and benchmarking: [knowledgebase/setup/testing.md](knowledgebase/setup/testing.md).
-What is next: [knowledgebase/backlog](knowledgebase/backlog/backlog.md).
+---
 
-## Project layout
+## Project Layout
 
 | Path | What |
 |---|---|
-| `main.go`, `config.go` | Start-up and settings. |
-| `server.go` | Routes and the streamed turn. |
-| `brain.go` | System prompt, Claude streaming, web search and memory tools. |
-| `speech.go`, `voices.go` | Deepgram transcription and synthesis. |
-| `sentences.go` | Cuts the streamed reply into speakable chunks. |
-| `store.go`, `memory.go` | Conversations and memory as JSON files. |
-| `settings.go`, `web/settings.js`, `web/theme.js` | The Settings page: name, time zone, theme, color, voice, model, prompts, limits. |
-| `usage.go` | Turns and tokens per user and day, the daily limits, `GET /api/usage`. |
-| `mirror.go` | Background backup to Tigris. |
-| `projects.go`, `projects_api.go` | Projects, tickets and decisions, and their routes. |
-| `leader.go` | The Leader: ticket and decision tools, no file or shell tools. |
-| `workerlog.go` | Each worker's history, for its page (`GET /api/workers/{name}`). |
-| `clienterror.go`, `web/errors.js` | Page errors sent to the server and logged as `page error`. |
-| `smoke/smoke.mjs` | `make smoke`: the page in headless Chrome against a FAKE server. |
-| `workers.go`, `sprites.go` | Creates and drives worker Sprites; the Sprites API and its local stand-in. |
-| `worker/`, `cmd/worker` | The worker program: inbox, tool loop, git push. |
-| `auth.go`, `tls.go` | Logins, limits, self-signed HTTPS. |
-| `web/` | The page (embedded in the binary). |
-| `*.sh`, `*_ab.py` | Benchmarks and checks that run on the Sprite. |
-| `knowledgebase/` | Setup, decisions and backlog. |
+| `main.go`, `config.go` | Server startup, environment configuration, and debug switches. |
+| `server.go` | HTTP routes, auth middleware, security headers, and NDJSON streaming turn pipeline. |
+| `brain.go` | System prompt, Claude streaming, web search, and memory tool loop. |
+| `speech.go`, `voices.go` | Deepgram Nova-3 STT, Aura-2 TTS, and 41-voice catalog. |
+| `sentences.go` | Early clause/phrase/sentence splitter for low-latency speech playback. |
+| `store.go`, `memory.go` | Atomic per-user JSON storage for conversations and memory. |
+| `settings.go`, `usage.go` | User settings, custom prompts, daily turn/cost limits, and 7-day usage tracking. |
+| `mirror.go` | Concurrent background backup and cold-start restore via Tigris connector. |
+| `projects.go`, `projects_api.go` | Projects, tickets, priority ordering, decisions, and API routes. |
+| `leader.go` | Persistent per-project Leader agent (board/decision tools only). |
+| `workers.go`, `sprites.go`, `workerlog.go` | Multi-Sprite worker lifecycle, inbox/outbox dispatcher, and worker history. |
+| `worker/`, `cmd/worker` | Standalone worker Sprite binary: tool loop, git push, stop/resume, and Tasks API wake holds. |
+| `auth.go`, `tls.go`, `clienterror.go` | Constant-time auth, HMAC cookies, rate limiting, self-signed LAN TLS, and JS error logging. |
+| `web/` | Plain HTML/CSS/JS frontend (embedded in the Go binary; zero build step). |
+| `smoke/smoke.mjs`, `*.sh`, `*_ab.py` | Headless Chrome smoke test and live Sprite latency/behavior benchmarks. |
+| `knowledgebase/` | Setup guides, API reference, ADRs, and backlog. |
