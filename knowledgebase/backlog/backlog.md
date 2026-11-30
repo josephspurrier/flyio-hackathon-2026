@@ -93,7 +93,7 @@ Each item names its first concrete step.
   check that Settings says it cannot reach Tigris and the file stays
   pending.
 - [ ] **Rehearse a full rebuild from a snapshot.**
-  `npx -y @tigrisdata/cli forks create sprite-agent-data-416081 demo-restore`,
+  `npx -y @tigrisdata/cli forks create <bucket> demo-restore`,
   then a server on an empty `DATA_DIR` pointed at the fork.
 - [ ] **Deletes that survive a crash.** Write pending deletes to
   `data/mirror-pending` and replay them at start, with a test that stops
