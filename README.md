@@ -41,11 +41,11 @@ flowchart LR
     Hub -->|"Sprites API (Inbox/Outbox + Lifecycle)"| W2["Worker Sprite 2 (Isolated Repo + Tools)"]
     W1 --> ANT
     W2 --> ANT
-    W1 -->|"git push"| GH["GitHub Repository"]
+    W1 -->|"git push"| GH["Private Worker Repo (flyio-hackathon-worker-repo)"]
     W2 -->|"git push"| GH
 ```
 
-- **Privilege isolation by Sprite boundary:** The Leader agent on the hub only has board/decision/worker-control tools (no shell, file, or network access), protecting the hub's tokens. Code execution happens exclusively inside disposable per-project Worker Sprites.
+- **Privilege isolation by Sprite boundary:** The Leader agent on the hub only has board/decision/worker-control tools (no shell, file, or network access), protecting the hub's tokens. Code execution happens exclusively inside disposable per-project Worker Sprites, scoped to a dedicated private hackathon repository ([josephspurrier/flyio-hackathon-worker-repo](https://github.com/josephspurrier/flyio-hackathon-worker-repo)) that only the worker agents have read and write access to.
 - **Built for Sprite sleep semantics:** Sprites pause ~30 s after their last HTTP request, even while background processes run. Both workers and the hub acquire 1-minute Tasks API holds refreshed only while making forward progress (`worker.Hold`), and idle browser tabs stop polling after 20 s so the hub sleeps whenever you are not actively working.
 - **Zero-latency persistence with Tigris backup:** Local JSON files keep turns off the network path (~3.2 s median to first audio on Sonnet, ~2 s on Haiku), while a concurrent background mirror syncs state to a private Tigris bucket and automatically restores it if the Sprite is rebuilt.
 
@@ -64,7 +64,7 @@ flowchart LR
 
 ### Autonomous Multi-Sprite Software Projects
 - **Voice-driven Project Leader:** Create a project from the sidebar, explain what you want built (spoken or typed), and the persistent **Leader** agent breaks it into small tickets, assigns and prioritizes them, offers to start idle workers, discusses decisions, and reviews finished commits (approving or sending them back with review notes).
-- **Dedicated Worker Sprites:** Add up to 2 Worker Sprites per project (`+` in the sidebar). Each runs as its own Sprite service with an isolated git checkout, inbox/outbox JSONL protocol, and credential helper, writing code and pushing commits straight to GitHub. Switch workers between **Chat only**, **One ticket**, or **Keep taking tickets**.
+- **Dedicated Worker Sprites:** Add up to 2 Worker Sprites per project (`+` in the sidebar). Each runs as its own Sprite service with an isolated git checkout, inbox/outbox JSONL protocol, and credential helper, writing code and pushing commits straight to the private agent-only hackathon repository ([https://github.com/josephspurrier/flyio-hackathon-worker-repo](https://github.com/josephspurrier/flyio-hackathon-worker-repo)). Switch workers between **Chat only**, **One ticket**, or **Keep taking tickets**.
 - **Kanban Board with drag-and-drop priority:** Full-page Board beside the Leader's chat with live search, worker filters, ticket detail side panel, and drag-and-drop reordering/column moves (mouse, touch hold-and-drag, or keyboard `Alt+Up`/`Alt+Down`). Board order directly sets worker priority.
 - **Decisions with one-click choices:** When the Leader or a worker needs a product decision, it opens a thread with clickable choice buttons (`A`, `B`, ...), a freeform "Other" option, unread badge counts, live search, and a **"Chat with the Leader about this"** button to talk it over before resolving.
 - **Live worker inspection, Stop/Resume, and direct chat:** Watch each worker's Assigned ticket card stream tool calls (`Bash`, `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Git push`), running state, elapsed time, and token spend. **Stop** kills the running command immediately (auto-restarting if stuck for >45 s) while preserving checkout changes and conversation state so you can resume from the exact step. Chat directly with a worker by voice or text about its live checkout.
